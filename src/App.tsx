@@ -3,6 +3,7 @@ import { initBoot } from './bootloader.ts';
 import type { BootContext } from './bootloader.ts';
 import { hiveFeatures } from './features.ts';
 import { HiveThree } from './HiveThree.tsx';
+import { hiveFigureReady } from './hiveFigure.ts';
 import { generateHive } from './hive.ts';
 import type { Hive } from './hive.ts';
 import { pickStyle } from './style.ts';
@@ -35,10 +36,19 @@ export default function App() {
     document.documentElement.style.background = background;
     document.body.style.background = background;
     bootRef.current?.setFeatures(hiveFeatures(hive, art));
-    let frame = requestAnimationFrame(() => {
-      frame = requestAnimationFrame(() => bootRef.current?.capture());
+    let frame = 0;
+    let disposed = false;
+    void hiveFigureReady.then(() => {
+      if (!disposed) {
+        frame = requestAnimationFrame(() => {
+          frame = requestAnimationFrame(() => bootRef.current?.capture());
+        });
+      }
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frame);
+    };
   }, [hive, art]);
 
   return (

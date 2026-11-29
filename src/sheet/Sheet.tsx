@@ -27,6 +27,7 @@ const TRAITS: Array<keyof Features> = [
   'Density',
   'Palette',
   'Corners',
+  'Wanderer',
   'Paradoxes',
   'Loops',
   'Cells',
@@ -221,6 +222,7 @@ export default function Sheet() {
                 {entry.features.Loops} loops break
               </span>
               <span>{entry.features.Palette}</span>
+              {entry.features.Wanderer !== 'None' && <span>Wanderer · {entry.features.Wanderer}</span>}
               <code>{entry.hash.slice(0, 8)}</code>
             </span>
           </a>

@@ -4,6 +4,7 @@ import { Vector2, WebGLRenderer, SRGBColorSpace } from 'three';
 import { ART_H, ART_W, type Tile } from './hive.ts';
 import type { Palette } from './style.ts';
 import { buildHive, REST_ANGLE } from './solidScene.ts';
+import { hiveFigureReady } from './hiveFigure.ts';
 import { frameScale } from './solidView.ts';
 
 const MAX_YAW = 1.25;
@@ -77,6 +78,7 @@ export function HiveThree({ tiles, palette, round = false, width, height, animat
     let teaseFlashAt = -10;
     let last = performance.now();
     let frame = 0;
+    let disposed = false;
 
     const draw = (now: number) => {
       const elapsed = now - born;
@@ -142,7 +144,7 @@ export function HiveThree({ tiles, palette, round = false, width, height, animat
         hive.assemble(hive.buildTime);
         buildRef.current.done = true;
       }
-      const amount = hive.orbit(yaw, pitch);
+      const amount = hive.orbit(yaw, pitch, dt);
       if (building && !buildRef.current.done) {
         hive.assemble(buildAt);
         if (buildAt >= hive.buildTime) {
@@ -241,9 +243,14 @@ export function HiveThree({ tiles, palette, round = false, width, height, animat
         frame = requestAnimationFrame(loop);
       };
       frame = requestAnimationFrame(loop);
+    } else {
+      void hiveFigureReady.then(() => {
+        if (!disposed) draw(performance.now());
+      });
     }
 
     return () => {
+      disposed = true;
       if (frame) cancelAnimationFrame(frame);
       host.removeEventListener('pointermove', onMove);
       host.removeEventListener('pointerdown', onDown);

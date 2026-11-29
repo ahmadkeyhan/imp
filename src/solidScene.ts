@@ -20,6 +20,8 @@ import {
 } from 'three';
 import { ART_H, ART_W, TILE_H, TILE_W, measureHive } from './hive.ts';
 import type { Tile } from './hive.ts';
+import { hiveFigureReady, makeHiveFigure } from './hiveFigure.ts';
+import { pickWanderer } from './wanderer.ts';
 import type { Palette } from './style.ts';
 import { DOWN, PX, RIGHT, VIEW, makeSolidCamera, screenToWorld } from './solidView.ts';
 
@@ -28,6 +30,7 @@ const START_S = 0.3;
 const REACH = 6;
 const EXT = REACH + 3;
 const BLEED = 0.45;
+const WANDERER_FADE_S = 0.16;
 export const REST_ANGLE = 1e-4;
 
 const NEIGHBORS = [
@@ -497,7 +500,7 @@ export type SolidHive = {
   assemble: (seconds: number) => void;
   buildTime: number;
   /** Turn the camera off the one view where the frame closes. 0, 0 is that view. */
-  orbit: (yaw: number, pitch: number) => number;
+  orbit: (yaw: number, pitch: number, dt: number) => number;
   /** Move the comb and the snap flash. Never called for stills. */
   tick: (live: { time: number; field: number; snap: number; night: number; cursor: Vector2 }) => void;
 };
@@ -607,6 +610,12 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     scene.add(group);
     groups.push({ group });
   }
+
+  const seat = pickWanderer(tiles);
+  const figure = seat && makeHiveFigure(seat.facing, BEAM / 2, 2.5);
+  if (seat && figure) parts.find(({ index }) => index === seat.index)?.group.add(figure.group);
+  let figureBuilt = true;
+  let figureFade = 1;
 
   const byCell = new Map(tiles.map((tile) => [`${tile.q},${tile.r}`, tile]));
   const gridPts: number[] = [];
@@ -758,6 +767,12 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
 
   const assemble = (seconds: number) => {
     const done = seconds >= buildTime;
+    figureBuilt = done;
+    if (figure && !done) {
+      figureFade = 0;
+      figure.group.material.opacity = 0;
+      figure.group.visible = false;
+    }
     for (const part of parts) {
       const here = START_S + (landing.get(part.index) ?? 0) * STROKE_S;
       // A rounded corner is one piece, so it starts earlier and pops whole.
@@ -782,8 +797,15 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     }
   };
 
-  const orbit = (yaw: number, pitch: number): number => {
+  const orbit = (yaw: number, pitch: number, dt: number): number => {
     const angle = Math.hypot(yaw, pitch);
+    if (figure) {
+      const step = dt / WANDERER_FADE_S;
+      const direction = figureBuilt && angle === 0 ? 1 : -1;
+      figureFade = Math.min(1, Math.max(0, figureFade + direction * step));
+      figure.group.material.opacity = figureFade * figureFade * (3 - 2 * figureFade);
+      figure.group.visible = figureFade > 0;
+    }
     const t = Math.min(1, angle / 0.22);
     const amount = t * t * (3 - 2 * t);
     const open = angle > REST_ANGLE;
@@ -848,6 +870,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     groups,
     bases,
     dispose: () => {
+      figure?.dispose();
       jointGeo.dispose();
       rodGeo.dispose();
       for (const elbow of elbows.values()) elbow.dispose();
@@ -873,7 +896,6 @@ function pump() {
     pumping = false;
     return;
   }
-  pumping = true;
   job();
   requestAnimationFrame(pump);
 }
@@ -905,5 +927,8 @@ export function paintHiveStill(
     }
     hive.dispose();
   });
-  if (!pumping) pump();
+  if (!pumping) {
+    pumping = true;
+    void hiveFigureReady.then(() => requestAnimationFrame(pump));
+  }
 }
