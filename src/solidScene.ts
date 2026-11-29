@@ -21,7 +21,7 @@ import {
 import { ART_H, ART_W, TILE_H, TILE_W, measureHive } from './hive.ts';
 import type { Tile } from './hive.ts';
 import { hiveFigureReady, makeHiveFigure } from './hiveFigure.ts';
-import { pickWanderer } from './wanderer.ts';
+import { pickWanderers } from './wanderer.ts';
 import type { Palette } from './style.ts';
 import { DOWN, PX, RIGHT, VIEW, makeSolidCamera, screenToWorld } from './solidView.ts';
 
@@ -611,9 +611,13 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     groups.push({ group });
   }
 
-  const seat = pickWanderer(tiles);
-  const figure = seat && makeHiveFigure(seat.facing, BEAM / 2, 2.5);
-  if (seat && figure) parts.find(({ index }) => index === seat.index)?.group.add(figure.group);
+  const figures = pickWanderers(tiles).map((seat) => {
+    const figure = makeHiveFigure(seat.mirrored, seat.rotation);
+    figure.group.position.copy(DIR[seat.arm]).multiplyScalar(2.5).addScaledVector(DIR[seat.normal], BEAM / 2);
+    const part = parts.find(({ index }) => index === seat.index)!;
+    part.group.add(figure.group);
+    return figure;
+  });
   let figureBuilt = true;
   let figureFade = 1;
 
@@ -768,10 +772,12 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const assemble = (seconds: number) => {
     const done = seconds >= buildTime;
     figureBuilt = done;
-    if (figure && !done) {
+    if (!done) {
       figureFade = 0;
-      figure.group.material.opacity = 0;
-      figure.group.visible = false;
+      for (const { group } of figures) {
+        group.material.opacity = 0;
+        group.visible = false;
+      }
     }
     for (const part of parts) {
       const here = START_S + (landing.get(part.index) ?? 0) * STROKE_S;
@@ -799,12 +805,15 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
 
   const orbit = (yaw: number, pitch: number, dt: number): number => {
     const angle = Math.hypot(yaw, pitch);
-    if (figure) {
+    if (figures.length) {
       const step = dt / WANDERER_FADE_S;
       const direction = figureBuilt && angle === 0 ? 1 : -1;
       figureFade = Math.min(1, Math.max(0, figureFade + direction * step));
-      figure.group.material.opacity = figureFade * figureFade * (3 - 2 * figureFade);
-      figure.group.visible = figureFade > 0;
+      const opacity = figureFade * figureFade * (3 - 2 * figureFade);
+      for (const { group } of figures) {
+        group.material.opacity = opacity;
+        group.visible = figureFade > 0;
+      }
     }
     const t = Math.min(1, angle / 0.22);
     const amount = t * t * (3 - 2 * t);
@@ -870,7 +879,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     groups,
     bases,
     dispose: () => {
-      figure?.dispose();
+      for (const figure of figures) figure.dispose();
       jointGeo.dispose();
       rodGeo.dispose();
       for (const elbow of elbows.values()) elbow.dispose();

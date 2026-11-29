@@ -125,7 +125,7 @@ function pickFootprint(rnd: () => number): { name: string; inside: Inside } {
 }
 
 // Screen step from (q, r) to a neighbor. Index is the side digit.
-const NEIGHBORS: ReadonlyArray<readonly [number, number]> = [
+export const NEIGHBORS: ReadonlyArray<readonly [number, number]> = [
   [-1, 0],
   [0, -1],
   [1, -1],

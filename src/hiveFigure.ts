@@ -22,7 +22,8 @@ export const hiveFigureReady = loader.loadAsync(imageUrl).then((texture) => {
   return loaded;
 }).catch(() => undefined);
 
-export function makeHiveFigure(facing: 'left' | 'right', footHeight: number, armOffset: number) {
+export function makeHiveFigure(mirrored: boolean, rotation: number) {
+  const facing = mirrored ? 'right' : 'left';
   const material = new SpriteMaterial({
     map: loaded?.[facing] ?? null,
     visible: Boolean(loaded),
@@ -31,12 +32,28 @@ export function makeHiveFigure(facing: 'left' | 'right', footHeight: number, arm
     side: DoubleSide,
     depthTest: false,
     depthWrite: false,
+    rotation,
   });
+  material.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <map_fragment>', `
+      #include <map_fragment>
+      #ifdef USE_MAP
+        // The baked shadow is lighter than the boots where the two meet.
+        float body = 1.0;
+        if (vMapUv.y < ${1 - 242 / HEIGHT}) {
+          body = (1.0 - smoothstep(0.04, 0.058, sampledDiffuseColor.r))
+            * smoothstep(${1 - 266 / HEIGHT}, ${1 - 261 / HEIGHT}, vMapUv.y);
+        }
+        // Blending black at partial alpha darkens the underlying beam color.
+        diffuseColor.rgb *= body;
+        diffuseColor.a *= mix(0.56, 1.0, body);
+      #endif
+    `);
+  };
   const group = new Sprite(material);
   const footX = FOOT_X / WIDTH;
-  group.center.set(facing === 'left' ? footX : 1 - footX, FOOT_Y / HEIGHT);
+  group.center.set(mirrored ? 1 - footX : footX, FOOT_Y / HEIGHT);
   group.scale.set(SPRITE_HEIGHT * WIDTH / HEIGHT, SPRITE_HEIGHT, 1);
-  group.position.set(facing === 'left' ? armOffset : 0, -footHeight, facing === 'right' ? armOffset : 0);
   group.renderOrder = 1;
   let disposed = false;
 
