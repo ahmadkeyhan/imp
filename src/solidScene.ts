@@ -28,6 +28,7 @@ const START_S = 0.3;
 const REACH = 6;
 const EXT = REACH + 3;
 const BLEED = 0.45;
+export const REST_ANGLE = 1e-4;
 
 const NEIGHBORS = [
   [-1, 0],
@@ -350,7 +351,7 @@ const SOLID_FRAG = `
     vec2 screen = vec2(dot(vWorld, uRight), dot(vWorld, uDown));
     color += (grit(screen) - 0.5) * 0.012;
 
-    color = mix(color, vec3(1.0), uSnap * 0.45);
+    color = mix(color, uTop, uSnap * 0.8);
     gl_FragColor = vec4(color, 1.0);
   }
 `;
@@ -785,7 +786,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     const angle = Math.hypot(yaw, pitch);
     const t = Math.min(1, angle / 0.22);
     const amount = t * t * (3 - 2 * t);
-    const open = angle > 1e-4;
+    const open = angle > REST_ANGLE;
     // On the resting view the beams are clipped to their cells, as before. Off
     // it, each arm is cut to half a step so the true gaps can be seen.
     if (open !== wasOpen) {

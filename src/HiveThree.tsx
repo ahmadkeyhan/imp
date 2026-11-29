@@ -3,12 +3,18 @@ import type { CSSProperties } from 'react';
 import { Vector2, WebGLRenderer, SRGBColorSpace } from 'three';
 import { ART_H, ART_W, type Tile } from './hive.ts';
 import type { Palette } from './style.ts';
-import { buildHive } from './solidScene.ts';
+import { buildHive, REST_ANGLE } from './solidScene.ts';
 import { frameScale } from './solidView.ts';
 
 const MAX_YAW = 1.25;
 const MAX_PITCH = 0.85;
-const TEASE_AT = 7; // seconds: one small unprompted turn, in place of a hint label
+// const TEASE_AT = 7; // seconds: one small unprompted turn, in place of a hint label
+const TEASE_AT = Infinity;
+const TEASE_FLASH_LEAD = 0.04;
+const FLASH_FADE = 0.01;
+const RETURN_FLASH_FADE = 0.04;
+const RETURN_FLASH_TRIGGER_ANGLE = 0.015;
+const SETTLE_SPEED = 0.12;
 
 const clamp = (v: number, limit: number) => Math.min(limit, Math.max(-limit, v));
 const ease = (u: number) => {
@@ -65,6 +71,10 @@ export function HiveThree({ tiles, palette, round = false, width, height, animat
     let teased = calm || performance.now() - born > TEASE_AT * 1000;
     let away = false;
     let snapAt = -10;
+    let closedAt = -10;
+    let returnLead = 0;
+    let teaseOpen = false;
+    let teaseFlashAt = -10;
     let last = performance.now();
     let frame = 0;
 
@@ -79,13 +89,28 @@ export function HiveThree({ tiles, palette, round = false, width, height, animat
         showAt = time;
         showSize = 0.13;
       }
+      let teaseLead = animate && !teased
+        ? ease((time - TEASE_AT + TEASE_FLASH_LEAD) / 0.06)
+        : 0;
       if (showAt >= 0 && !drag) {
         const u = time - showAt;
-        const hold = showSize < 0.5 ? 0.15 : 1.8;
+        const teasing = showSize < 0.5;
+        const hold = teasing ? 0.15 : 1.8;
+        const remaining = 2.6 + hold - u;
         const turn = ease(u / 1.4) * (1 - ease((u - 1.4 - hold) / 1.2)) * showSize;
         yaw = 0.8 * turn;
         pitch = -0.38 * turn;
-        if (u > 2.6 + hold) {
+        if (teasing) {
+          const open = Math.hypot(yaw, pitch) > REST_ANGLE;
+          if (!open) yaw = pitch = 0;
+          if (open !== teaseOpen) {
+            teaseOpen = open;
+            teaseFlashAt = time;
+          }
+          if (!open && u < 1.4) teaseLead = ease((u + TEASE_FLASH_LEAD) / 0.06);
+          if (open) teaseLead = ease((0.07 - remaining) / 0.04);
+        }
+        if (remaining <= 0) {
           showAt = -1;
           yaw = pitch = 0;
         }
@@ -94,15 +119,21 @@ export function HiveThree({ tiles, palette, round = false, width, height, animat
         vPitch += (-70 * pitch - 13 * vPitch) * dt;
         yaw += vYaw * dt;
         pitch += vPitch * dt;
-        if (Math.hypot(yaw, pitch) < 0.006 && Math.hypot(vYaw, vPitch) < 0.12) yaw = pitch = vYaw = vPitch = 0;
+        if (Math.hypot(yaw, pitch) < 0.006 && Math.hypot(vYaw, vPitch) < SETTLE_SPEED) yaw = pitch = vYaw = vPitch = 0;
       }
-      // The snap: the instant the frame becomes impossible again.
+      // Cover the last open frames and peak when the resting geometry takes over.
       const angle = Math.hypot(yaw, pitch);
-      if (angle > 0.25) away = true;
-      else if (away && angle < 0.012) {
+      if (angle > RETURN_FLASH_TRIGGER_ANGLE) away = true;
+      else if (away && angle === 0) {
         away = false;
-        snapAt = time;
+        closedAt = time;
       }
+      if (!away || drag) returnLead = 0;
+      else if (Math.hypot(vYaw, vPitch) < SETTLE_SPEED) {
+        returnLead = Math.max(returnLead, ease((0.022 - angle) / 0.014));
+      }
+      const returnTail = 1 - ease((time - closedAt) / RETURN_FLASH_FADE);
+      const teaseFlash = 1 - ease((time - teaseFlashAt) / FLASH_FADE);
 
       const building = animate && !calm && !buildRef.current.done;
       const buildAt = (elapsed - buildRef.current.from) / 1000;
@@ -124,7 +155,7 @@ export function HiveThree({ tiles, palette, round = false, width, height, animat
           time: calm ? 0 : time,
           field: ease((time - 0.5) / 2.2) * (1 - amount * 0.65),
           night: (nightRef.current += ((duskRef.current ? 1 : 0) - nightRef.current) * Math.min(1, dt * 4)),
-          snap: time >= snapAt ? Math.exp(-(time - snapAt) * 4.5) : 0,
+          snap: Math.max(returnLead, returnTail, teaseLead, teaseFlash, Math.exp(-(time - snapAt) * 4.5)),
           cursor,
         });
       }
