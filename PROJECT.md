@@ -66,7 +66,7 @@ Light and color (beam fragment shader), after the soft isometric reference:
 - Anything shaded by distance from a joint must settle by `SEAM` (4.2 along the arm). The hexagon clip crosses faces at a slant from 4.3, and a later fade shows there as a cut.
 - Gradients follow the joint, so they stay on the beams in the 3D view.
 - Grit is only 0.012, enough to stop banding.
-- Midnight beams reflect colored studio panels that move with the cursor. Orbiting changes which panel each face catches. Reflections span the hex seams in the resting view.
+- Midnight uses matte charcoal, violet and ember washes with fine grain. The cursor shifts the diagonal band of light across the hive.
 - The ground is flat `background`.
 
 The dashed hex grid is off (`GRID = 0`). The live view draws the piece in; stills are whole.

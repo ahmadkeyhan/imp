@@ -269,7 +269,7 @@ function clipPlanes(cx: number, cy: number, corners: Array<[number, number]>): P
 const SOLID_VERT = `
   varying vec3 vNormal;
   varying vec3 vWorld;
-  #ifdef IRIDESCENT
+  #ifdef MIDNIGHT_MATTE
     attribute vec3 beamSection;
     varying vec3 vBeamSection;
   #endif
@@ -278,7 +278,7 @@ const SOLID_VERT = `
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
     vNormal = normalize(mat3(modelMatrix) * normal);
     vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
-    #ifdef IRIDESCENT
+    #ifdef MIDNIGHT_MATTE
       vBeamSection = beamSection;
     #endif
     #include <clipping_planes_vertex>
@@ -310,24 +310,12 @@ const SOLID_FRAG = `
   uniform vec3 uCenter;
   uniform float uSnap;
   uniform float uHalf;
-  #ifdef IRIDESCENT
+  #ifdef MIDNIGHT_MATTE
     uniform vec3 uView;
     uniform bool uAssembled;
     uniform vec3 uVoidDirection;
     uniform float uVoidStart;
-    uniform float uOrbitAmount;
 
-    // Intersect the reflected ray with a finite rectangular studio light.
-    vec3 panel(vec3 point, vec3 ray, vec3 direction, vec2 size, vec3 left, vec3 right) {
-      vec3 axis = normalize(direction);
-      float incidence = dot(ray, axis);
-      if (incidence <= 0.0) return vec3(0.0);
-      vec3 hit = point + ray * ((72.0 - dot(point, axis)) / incidence);
-      vec3 horizontal = normalize(cross(vec3(0.0, 1.0, 0.0), axis));
-      vec2 uv = vec2(dot(hit, horizontal), dot(hit, cross(axis, horizontal))) / size;
-      float coverage = 1.0 - smoothstep(0.64, 1.18, max(abs(uv.x), abs(uv.y)));
-      return coverage * mix(left, right, smoothstep(-0.82, 0.82, uv.x + uv.y * 0.35));
-    }
     varying vec3 vBeamSection;
 
     // Measure the outline of the joined face. At a reentrant corner both
@@ -419,7 +407,7 @@ const SOLID_FRAG = `
     float nd = dot(n, key);
     color = mix(color, mix(color, uShade, 0.5), smoothstep(0.25, -0.25, nd) * min(1.0, length(uPointer)));
 
-    #ifdef IRIDESCENT
+    #ifdef MIDNIGHT_MATTE
       // Follow the square profile around bends and across the sheared caps.
       float edge = 1.0 - max(abs(vBeamSection.x), abs(vBeamSection.y));
       if (vBeamSection.z < 0.5) {
@@ -444,37 +432,25 @@ const SOLID_FRAG = `
         edge = min(edge, max(lip, 0.0) / uHalf);
       }
 
-      vec3 dx = dFdx(vWorld), dy = dFdy(vWorld);
-      vec3 slope = cross(dy, n) * dFdx(edge) + cross(n, dx) * dFdy(edge);
-      slope *= sign(dot(dx, cross(dy, n)));
-      // Average the bevel over a pixel so a subpixel ridge cannot sample
-      // a different studio panel on every other pixel of a diagonal.
-      float width = max(fwidth(edge), 0.0001);
-      float lo = max(0.0, edge - 0.5 * width);
-      float hi = max(lo + 0.0001, edge + 0.5 * width);
-      float bevel = (exp(-10.0 * lo) - exp(-10.0 * hi)) / (10.0 * (hi - lo));
-      vec3 bevelNormal = normalize(n - slope / max(length(slope), 0.000001) * bevel);
-      // Shear caps project to a line at rest but can still cover isolated samples.
       if (abs(dot(n, uView)) < 0.00001) discard;
-      vec3 ray = reflect(-uView, bevelNormal);
-      // Both halves of an impossible join share an artboard position but differ
-      // in depth. Introduce that depth only as orbit reveals the actual geometry.
-      vec3 artboard = uRight * dot(rel, uRight) + uDown * dot(rel, uDown);
-      vec3 point = mix(artboard, rel, uOrbitAmount);
-      // Translate the lighting rig under the cursor without shifting the grain.
-      vec3 lightOrigin = point - 24.0 * (uRight * uPointer.x + uDown * uPointer.y);
-      color = vec3(0.018, 0.020, 0.030);
-      color += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(39.0, 49.0),
-        vec3(0.38,0.62,1.0), vec3(1.0,0.72,0.92));
-      color += panel(lightOrigin, ray, vec3(-0.45,0.63,0.64), vec2(38.0, 46.0),
-        vec3(0.03,0.95,0.69), vec3(0.79,0.16,1.0));
-      color += panel(lightOrigin, ray, vec3(0.77,0.55,-0.21), vec2(28.0, 34.0),
-        vec3(1.0,0.30,0.12), vec3(1.0,0.89,0.39));
-      // At the silhouette the outermost pixel averages the polished rim.
-      // Fade the narrow panel glints within its footprint.
-      color = mix(vec3(0.10, 0.105, 0.14), color, smoothstep(0.0, width * 0.5, edge));
-      color += panel(lightOrigin, ray, vec3(0.2,-0.65,0.74), vec2(13.0, 63.0),
-        vec3(0.42,0.81,1.0), vec3(0.98,0.97,1.0));
+      // A broad diagonal wash crosses the assembled hive as one composition.
+      vec2 paper = vec2(dot(rel, uRight), dot(rel, uDown)) / uSpan;
+      paper -= 0.95 * uPointer;
+      float band = paper.y + 0.58 * paper.x;
+      float violet = exp(-1.8 * pow(abs(band - 0.32), 2.0));
+      vec2 hot = (paper - vec2(0.30, -0.28)) * vec2(1.5, 2.1);
+      float ember = exp(-dot(hot, hot));
+      float exposure = 0.38 + 0.62 * max(nd, 0.0);
+      vec3 ink = mix(vec3(0.37,0.16,0.64), vec3(0.74,0.33,0.91),
+                     smoothstep(-0.8, 0.65, paper.y - paper.x));
+      color = vec3(0.063,0.048,0.082) + ink * violet * exposure;
+      vec2 coolSpot = (paper + vec2(0.55, 0.15)) * vec2(1.8, 1.15);
+      float cyan = exp(-dot(coolSpot, coolSpot)) * (0.22 + 0.52 * leftF);
+      color = mix(color, vec3(0.12,0.56,0.73), cyan);
+      color = mix(color, vec3(0.98,0.39,0.38) * (0.58 + 0.42 * exposure), ember);
+      // The cut edge catches a little of the same pigment as the face.
+      color += vec3(0.105,0.045,0.09) * exp(-12.0 * max(edge, 0.0)) * (violet + ember);
+      color += (grit(gl_FragCoord.xy) - 0.5) * 0.042;
     #endif
 
     vec2 screen = vec2(dot(vWorld, uRight), dot(vWorld, uDown));
@@ -686,9 +662,8 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     uAssembled: { value: true },
     uSnap: { value: 0 },
     uView: { value: VIEW.clone() },
-    uOrbitAmount: { value: 0 },
   };
-  const beamDefines = palette.finish === 'iridescent' ? { IRIDESCENT: 1 } : {};
+  const beamDefines = palette.finish === 'matte' ? { MIDNIGHT_MATTE: 1 } : {};
 
   for (let index = 0; index < tiles.length; index++) {
     const tile = tiles[index];
@@ -1015,7 +990,6 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     }
     const t = Math.min(1, angle / 0.22);
     const amount = t * t * (3 - 2 * t);
-    shared.uOrbitAmount.value = amount;
     const open = angle > REST_ANGLE;
     parts.forEach((part, i) => {
       // Sliding along VIEW is invisible from the resting camera, so the whole

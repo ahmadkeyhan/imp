@@ -1,7 +1,7 @@
 export type Palette = {
   name: string;
   weight: number;
-  finish?: 'iridescent';
+  finish?: 'matte';
   background: string;
   /** Top faces, high in the frame. */
   top: string;
@@ -124,7 +124,7 @@ export const PALETTES: Palette[] = [
     name: 'Midnight',
     // Not rolled by weight: see MIDNIGHT_SHARE.
     weight: 0,
-    finish: 'iridescent',
+    finish: 'matte',
     background: '#08080d',
     top: '#ffe6ad',
     topMid: '#f0a975',
