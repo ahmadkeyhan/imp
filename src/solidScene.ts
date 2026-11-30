@@ -325,7 +325,7 @@ const SOLID_FRAG = `
       vec3 hit = point + ray * ((72.0 - dot(point, axis)) / incidence);
       vec3 horizontal = normalize(cross(vec3(0.0, 1.0, 0.0), axis));
       vec2 uv = vec2(dot(hit, horizontal), dot(hit, cross(axis, horizontal))) / size;
-      float coverage = 1.0 - smoothstep(0.64, 1.18, max(abs(uv.x), abs(uv.y)));
+      float coverage = 1.0 - smoothstep(0.24, 1.18, max(abs(uv.x), abs(uv.y)));
       return coverage * mix(left, right, smoothstep(-0.82, 0.82, uv.x + uv.y * 0.35));
     }
     varying vec3 vBeamSection;
@@ -452,7 +452,7 @@ const SOLID_FRAG = `
       float width = max(fwidth(edge), 0.0001);
       float lo = max(0.0, edge - 0.5 * width);
       float hi = max(lo + 0.0001, edge + 0.5 * width);
-      float bevel = (exp(-10.0 * lo) - exp(-10.0 * hi)) / (10.0 * (hi - lo));
+      float bevel = (exp(-17.0 * lo) - exp(-17.0 * hi)) / (17.0 * (hi - lo));
       vec3 bevelNormal = normalize(n - slope / max(length(slope), 0.000001) * bevel);
       // Shear caps project to a line at rest but can still cover isolated samples.
       if (abs(dot(n, uView)) < 0.00001) discard;
@@ -464,17 +464,16 @@ const SOLID_FRAG = `
       // Translate the lighting rig under the cursor without shifting the grain.
       vec3 lightOrigin = point - 24.0 * (uRight * uPointer.x + uDown * uPointer.y);
       color = vec3(0.018, 0.020, 0.030);
-      color += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(39.0, 49.0),
-        vec3(0.38,0.62,1.0), vec3(1.0,0.72,0.92));
-      color += panel(lightOrigin, ray, vec3(-0.45,0.63,0.64), vec2(38.0, 46.0),
-        vec3(0.03,0.95,0.69), vec3(0.79,0.16,1.0));
-      color += panel(lightOrigin, ray, vec3(0.77,0.55,-0.21), vec2(28.0, 34.0),
-        vec3(1.0,0.30,0.12), vec3(1.0,0.89,0.39));
-      // At the silhouette the outermost pixel averages the polished rim.
-      // Fade the narrow panel glints within its footprint.
-      color = mix(vec3(0.10, 0.105, 0.14), color, smoothstep(0.0, width * 0.5, edge));
+      color += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(34.0, 43.0),
+        vec3(0.24,0.43,0.84), vec3(0.94,0.62,0.77));
+      color += panel(lightOrigin, ray, vec3(-0.45,0.63,0.64), vec2(19.0, 31.0),
+        vec3(0.035,0.055,0.12), vec3(0.38,0.17,0.74));
+      color += panel(lightOrigin, ray, vec3(0.77,0.55,-0.21), vec2(19.0, 33.0),
+        vec3(0.095,0.095,0.22), vec3(0.70,0.39,0.55));
       color += panel(lightOrigin, ray, vec3(0.2,-0.65,0.74), vec2(13.0, 63.0),
-        vec3(0.42,0.81,1.0), vec3(0.98,0.97,1.0));
+        vec3(0.24,0.24,0.65), vec3(0.67,0.23,0.78));
+      // Filter the complete lighting sum where the bevel is narrower than a pixel.
+      color = mix(vec3(0.085,0.085,0.105), color, smoothstep(0.3 * width, 1.25 * width, edge));
     #endif
 
     vec2 screen = vec2(dot(vWorld, uRight), dot(vWorld, uDown));
