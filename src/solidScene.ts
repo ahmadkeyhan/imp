@@ -83,6 +83,10 @@ const DIR = RODS.map(({ axis, sign }) => {
   return v;
 });
 
+// The cut plane contains VIEW, so the two faces project to the same line
+// even when their joints land at different depths.
+const CUT_NORMAL = DIR.map((arm) => arm.clone().addScaledVector(VIEW, -arm.dot(VIEW)).normalize());
+
 type ProfilePoint = { a: number; b: number; na: number; nb: number };
 type SweepFrame = { p: Vector3; n: Vector3; b: Vector3 };
 type Bucket = { pos: number[]; nrm: number[]; idx: number[] };
@@ -131,12 +135,15 @@ function triOut(bucket: Bucket, ia: number, ib: number, ic: number, out: Vector3
   else bucket.idx.push(ia, ib, ic);
 }
 
-function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[], cap0: boolean, cap1: boolean) {
+function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[], cap0: boolean, cap1: boolean, endNormal?: Vector3) {
   const rings: number[][] = [];
   for (const frame of frames) {
     const ring: number[] = [];
+    const cut = frame === frames[frames.length - 1] ? endNormal : undefined;
+    const axis = cut && new Vector3().crossVectors(frame.n, frame.b);
     for (const pt of prof) {
       const p = frame.p.clone().addScaledVector(frame.n, pt.a).addScaledVector(frame.b, pt.b);
+      if (cut && axis) p.addScaledVector(axis, (cut.dot(frame.p) - cut.dot(p)) / cut.dot(axis));
       const normal = frame.n.clone().multiplyScalar(pt.na).addScaledVector(frame.b, pt.nb).normalize();
       ring.push(addVert(bucket, p, normal));
     }
@@ -151,8 +158,7 @@ function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[],
       triOut(bucket, rings[i][j1], rings[i + 1][j1], rings[i + 1][j], out);
     }
   }
-  const cap = (frame: SweepFrame, ring: number[], sign: number) => {
-    const outward = new Vector3().crossVectors(frame.n, frame.b).multiplyScalar(sign).normalize();
+  const cap = (frame: SweepFrame, ring: number[], outward: Vector3) => {
     const center = addVert(bucket, frame.p, outward);
     const rim = ring.map((vi) => {
       const p = new Vector3().fromArray(bucket.pos, vi * 3);
@@ -160,8 +166,10 @@ function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[],
     });
     for (let j = 0; j < count; j++) triOut(bucket, center, rim[j], rim[(j + 1) % count], outward);
   };
-  if (cap0) cap(frames[0], rings[0], -1);
-  if (cap1) cap(frames[frames.length - 1], rings[rings.length - 1], 1);
+  const first = frames[0];
+  const last = frames[frames.length - 1];
+  if (cap0) cap(first, rings[0], new Vector3().crossVectors(first.b, first.n).normalize());
+  if (cap1) cap(last, rings[rings.length - 1], endNormal ?? new Vector3().crossVectors(last.n, last.b).normalize());
 }
 
 function appendElbow(bucket: Bucket, prof: ProfilePoint[], u: Vector3, v: Vector3) {
@@ -189,7 +197,7 @@ function elbowArms(open: boolean[]): [number, number] | null {
   return [arms[0], arms[1]];
 }
 
-function buildElbow(open: boolean[], end = EXT, voidSide = -1): BufferGeometry {
+function buildElbow(open: boolean[], voidSide: number): BufferGeometry {
   const arms = elbowArms(open);
   if (!arms) throw new Error('elbow');
   const prof = beamProfile();
@@ -201,12 +209,27 @@ function buildElbow(open: boolean[], end = EXT, voidSide = -1): BufferGeometry {
     const gap = BEND + VOID_OFFSET;
     if (i === voidSide) {
       appendSweep(bucket, prof, [frame(BEND), frame(gap)], false, true);
-      appendSweep(bucket, prof, [frame(gap + VOID_LENGTH), frame(end)], true, true);
+      appendSweep(bucket, prof, [frame(gap + VOID_LENGTH), frame(REACH)], true, true, CUT_NORMAL[i]);
     } else {
-      appendSweep(bucket, prof, [frame(BEND), frame(end)], false, true);
+      appendSweep(bucket, prof, [frame(BEND), frame(REACH)], false, true, CUT_NORMAL[i]);
     }
   }
   appendElbow(bucket, prof, DIR[arms[0]], DIR[arms[1]]);
+  return sweepGeometry(bucket);
+}
+
+function buildCutRod(side: number, start: number): BufferGeometry {
+  const axis = DIR[side];
+  const { n, b } = axesFor(axis);
+  const bucket: Bucket = { pos: [], nrm: [], idx: [] };
+  appendSweep(bucket, beamProfile(), [
+    { p: axis.clone().multiplyScalar(start), n, b },
+    { p: axis.clone().multiplyScalar(REACH), n, b },
+  ], true, true, CUT_NORMAL[side]);
+  return sweepGeometry(bucket);
+}
+
+function sweepGeometry(bucket: Bucket): BufferGeometry {
   const geo = new BufferGeometry();
   geo.setAttribute('position', new Float32BufferAttribute(bucket.pos, 3));
   geo.setAttribute('normal', new Float32BufferAttribute(bucket.nrm, 3));
@@ -531,8 +554,8 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   // step is 12 units along one world axis. The flat position differs from this
   // only along VIEW, until a loop closes: that last beam cannot meet.
   const walk = walkJoints(tiles, measure.order);
-  const parts: Array<{ group: Group; lift: Vector3; rods: Rod[]; elbow: Mesh | null; hub: Mesh | null; index: number; mask: string; voidSide: number }> = [];
-  const shortElbows = new Map<string, BufferGeometry>();
+  const parts: Array<{ group: Group; lift: Vector3; rods: Rod[]; elbow: Mesh | null; hub: Mesh | null; index: number }> = [];
+  const cutRods = new Map<string, BufferGeometry>();
   const seat = pickCharacter(tiles);
   const voidSides = new Map<number, number>();
   if (voidCount > 0) {
@@ -612,17 +635,16 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     material.uniforms.uCenter.value = group.position;
     const open = [...tile.name].map((digit) => digit === '1');
     const voidSide = voidSides.get(index) ?? -1;
-    const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index, mask: '', voidSide };
+    const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index };
     if (round && elbowArms(open)) {
       const mask = open.map((bit) => (bit ? '1' : '0')).join('');
       const key = `${mask}:${voidSide}`;
       let elbow = elbows.get(key);
       if (!elbow) {
-        elbow = buildElbow(open, EXT, voidSide);
+        elbow = buildElbow(open, voidSide);
         elbows.set(key, elbow);
       }
       part.elbow = new Mesh(elbow, cutAt(elbowArms(open) as [number, number]));
-      part.mask = mask;
       group.add(part.elbow);
     } else {
       part.hub = new Mesh(jointGeo, cutAt([]));
@@ -752,7 +774,6 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const middle = parts.length ? min.clone().add(max).multiplyScalar(0.5) : origin.clone();
   const span = Math.max(8, ...parts.map((part, i) => flat[i].clone().add(part.lift).distanceTo(middle) + EXT));
   const fit = Math.min(1, (Math.min(viewW, viewH) / PX / 2 / span) * 0.96);
-  let wasOpen = false;
   camera.far = 400;
 
   // The reveal: the piece is sketched one beam at a time, as if by one hand. The
@@ -801,6 +822,10 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   // From small, past full size, and back.
   const pop = (u: number) => 1 + 3.2 * (u - 1) ** 3 + 2.2 * (u - 1) ** 2;
   const setRodSegment = (mesh: Mesh, rod: Rod, from: number, to: number) => {
+    if (mesh.geometry !== rodGeo) {
+      mesh.geometry = rodGeo;
+      placeRod(mesh, rod.axis, rod.sign);
+    }
     mesh.visible = to - from > 0.02;
     mesh.scale.x = Math.max(0.001, (to - from) / (EXT - HUB));
     mesh.position.setComponent(rod.axis, (rod.sign * (from + to)) / 2);
@@ -810,8 +835,25 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     setRodSegment(rod.mesh, rod, from, rod.beyondVoid ? Math.min(to, gap) : to);
     if (rod.beyondVoid) setRodSegment(rod.beyondVoid, rod, Math.max(from, gap + VOID_LENGTH), to);
   };
+  const finishRod = (rod: Rod) => {
+    const mesh = rod.beyondVoid ?? rod.mesh;
+    if (mesh.geometry !== rodGeo) return;
+    const start = rod.beyondVoid ? HUB + VOID_OFFSET + VOID_LENGTH : HUB;
+    const key = `${rod.side}:${start}`;
+    let geo = cutRods.get(key);
+    if (!geo) {
+      geo = buildCutRod(rod.side, start);
+      cutRods.set(key, geo);
+    }
+    mesh.geometry = geo;
+    mesh.visible = true;
+    mesh.position.set(0, 0, 0);
+    mesh.rotation.set(0, 0, 0);
+    mesh.scale.set(1, 1, 1);
+    if (rod.beyondVoid) setRodSegment(rod.mesh, rod, HUB, HUB + VOID_OFFSET);
+  };
   for (const part of parts) {
-    for (const rod of part.rods) if (rod.beyondVoid) setRod(rod, HUB, EXT);
+    for (const rod of part.rods) finishRod(rod);
   }
 
   const assemble = (seconds: number) => {
@@ -838,7 +880,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
         const leaving = !stroke || stroke.from === part.index;
         const start = stroke ? START_S + (stroke.turn + (leaving ? 0 : 0.5)) * STROKE_S : here;
         const p = done ? 1 : span01(seconds, start, STROKE_S / 2);
-        if (p >= 1) setRod(rod, HUB, EXT);
+        if (p >= 1) finishRod(rod);
         else if (leaving) setRod(rod, HUB, HUB + (GROWN - HUB) * p);
         else if (p > 0) setRod(rod, GROWN + (HUB - GROWN) * p, GROWN + 1.1);
         else setRod(rod, GROWN, GROWN);
@@ -858,27 +900,6 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     const t = Math.min(1, angle / 0.22);
     const amount = t * t * (3 - 2 * t);
     const open = angle > REST_ANGLE;
-    // On the resting view the beams are clipped to their cells, as before. Off
-    // it, each arm is cut to half a step so the true gaps can be seen.
-    if (open !== wasOpen) {
-      wasOpen = open;
-      const end = open ? REACH + 0.02 : EXT;
-      for (const part of parts) {
-        for (const rod of part.rods) {
-          setRod(rod, HUB, end);
-        }
-        if (part.elbow) {
-          const cache = open ? shortElbows : elbows;
-          const key = `${part.mask}:${part.voidSide}`;
-          let geo = cache.get(key);
-          if (!geo) {
-            geo = buildElbow([...part.mask].map((d) => d === '1'), end, part.voidSide);
-            cache.set(key, geo);
-          }
-          part.elbow.geometry = geo;
-        }
-      }
-    }
     parts.forEach((part, i) => {
       // Sliding along VIEW is invisible from the resting camera, so the whole
       // real depth goes in at once. A partial depth would split every joint;
@@ -922,7 +943,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       jointGeo.dispose();
       rodGeo.dispose();
       for (const elbow of elbows.values()) elbow.dispose();
-      for (const elbow of shortElbows.values()) elbow.dispose();
+      for (const rod of cutRods.values()) rod.dispose();
       gridGeo.dispose();
       gridMat.dispose();
       groundGeo.dispose();

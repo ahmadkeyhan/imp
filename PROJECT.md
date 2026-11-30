@@ -49,7 +49,7 @@ Artboard is 640 by `800 * sin(60°)`. The hive sits inside the window with 6% pa
 
 `top` is less than `bottom` on the camera, so camera-up points down the artboard. That flip reverses winding. The beam material uses `side: BackSide` so a normal outward mesh still shows. Do not "fix" the winding without flipping the camera back.
 
-Each occupied cell is a group at the cell center. Beam cross-section is 3.4×3.4 (`BEAM`). A rod runs from the hub to `EXT` (9) on each open axis. Empty cells (`000000`) are skipped. Each arm is clipped only on its own hex edge, with a little bleed, so neighboring rods meet there and the other edges never shave a thick beam.
+Each occupied cell is a group at the cell center. The beam cross-section is square (`BEAM`). Each finished rod has a capped angled cut at the midpoint between adjacent cells. The cut plane contains the resting camera direction so opposing edges align on screen. During the reveal, growing straight arms are clipped at their own hex edge.
 
 Joints:
 
@@ -78,7 +78,7 @@ The dashed hex grid is off (`GRID = 0`). The live view draws the piece in; still
 
 - Comb: the same hex board continues to every edge, drawn in the ground shader. A slow swell travels outward.
 - No walking light on the beams. It was removed on purpose.
-- Orbit: drag to leave the `(1, -1, 1)` view. Joints are then placed at their walked 3D positions and arms are cut to half a step, so only the joints that cannot close come apart. Release and it springs back, with a short flash when it closes.
+- Orbit: drag to leave the `(1, -1, 1)` view. Joints move to their walked 3D positions. The angled faces remain part of the rods as impossible joins open. On release, the camera springs back and plays the reveal's snap flash once it settles.
 - Space or double-click plays the reveal. One small turn plays by itself after 7 s, as the only hint.
 - `D` or `?dusk=1`: dark ground, same beams. `F`: fullscreen.
 - Reduced motion: no swell or unprompted turn. Drag still works.
