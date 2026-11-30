@@ -9,8 +9,7 @@ import { frameScale } from './solidView.ts';
 
 const MAX_YAW = 1.25;
 const MAX_PITCH = 0.85;
-// const TEASE_AT = 7; // seconds: one small unprompted turn, in place of a hint label
-const TEASE_AT = Infinity;
+const TEASE_AT = 7; // Seconds before the one-time preview turn.
 const ORBIT_FLASH_MIN_ANGLE = 0.015;
 const SETTLE_SPEED = 0.12;
 
