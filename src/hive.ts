@@ -23,6 +23,7 @@ const STEP = [-1, -1, -1, 1, 1, 1];
 
 // The board is the center and two rings. A footprint picks the cells beams may use.
 const HIVE_R = 2;
+const HIVE_EDGES = 3 * HIVE_R * (3 * HIVE_R + 1);
 
 function radius(q: number, r: number): number {
   return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
@@ -361,7 +362,7 @@ export function generateHive(rnd: () => number): Hive {
   // A mirrored half, or the thin ring, that also leans empty has only a
   // handful of answers.
   const sparse = mirror < 0 && footprint.name !== 'Ring';
-  const density = pickWeighted(sparse ? DENSITIES : DENSITIES.filter((item) => item.name !== 'Sparse'), rnd);
+  const densityBias = pickWeighted(sparse ? DENSITIES : DENSITIES.filter((item) => item.name !== 'Sparse'), rnd).bias;
   const partner = cells.map((cell) => {
     if (mirror < 0) return -1;
     const [mq, mr] = mirrorCell(cell.q, cell.r, mirror);
@@ -408,7 +409,7 @@ export function generateHive(rnd: () => number): Hive {
       return formed && spans(cells, assigned, footprint.inside) && isPossible(cells, assigned) !== wantImpossible;
     }
     const at = order[step];
-    let options = tilt(legal(at), density.bias, rnd);
+    let options = tilt(legal(at), densityBias, rnd);
     if (mirror >= 0) {
       const twin = partner[at];
       if (twin === at) {
@@ -458,7 +459,11 @@ export function generateHive(rnd: () => number): Hive {
       ...slot(cell.q, cell.r),
     }];
   });
-  return { footprint: footprint.name, density: density.name, tiles };
+  // Each rod opens an edge from both ends. Measure against the full board.
+  const rods = assigned.reduce((total, mask) => total + countBits(mask), 0) / 2;
+  const fill = rods / HIVE_EDGES;
+  const density = fill < 1 / 3 ? 'Sparse' : fill < 2 / 3 ? 'Medium' : 'Dense';
+  return { footprint: footprint.name, density, tiles };
 }
 
 export type Point = { x: number; y: number };

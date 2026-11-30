@@ -28,7 +28,7 @@ Those six sides are three world axes. Sides 0 and 3 step x, 1 and 4 step y, 2 an
 Generation is randomized backtracking in `generateHive` (`src/hive.ts`):
 
 - Footprint, weighted: Hive 35, Ring 30, Twin 20, Triangle 15. Core (inner 7 cells) is commented out. It collapsed to one triangle.
-- Density, weighted: Medium 45, Sparse 30, Dense 25. Sparse is skipped on a mirror and on a Ring. Bias tilts the search toward fewer or more crossings.
+- The search rolls a density bias (Medium 45, Sparse 30, Dense 25). Sparse bias is skipped on a mirror and on a Ring. The published Density trait counts rods against the 42 possible connections across the full hive. Below one third is Sparse, one third to below two thirds is Medium, and two thirds or more is Dense.
 - Symmetry is rare (`SYMMETRIC = 0.08`) and only across an axis the footprint already has. Accidental mirrors are thrown out and the search starts over, up to 4 times.
 - One road network. A single-crossing stub is rejected (`countBits === 1` is skipped). Empty hives are rejected. Occupied cells must touch every side of the footprint, so the same loop cannot slide to a second place.
 - A 4-, 5-, or 6-crossing cell may be drawn as stacked layers (`stackLayers`). The solid view ignores layers and uses `name`.
