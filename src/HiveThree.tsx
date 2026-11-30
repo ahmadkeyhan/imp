@@ -2,7 +2,7 @@ import { useLayoutEffect, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import { Vector2, WebGLRenderer, SRGBColorSpace } from 'three';
 import { ART_H, ART_W, type Tile } from './hive.ts';
-import type { Palette } from './style.ts';
+import type { Palette, VoidCount } from './style.ts';
 import { buildHive, REST_ANGLE } from './solidScene.ts';
 import { hiveFigureReady } from './hiveFigure.ts';
 import { frameScale } from './solidView.ts';
@@ -23,11 +23,12 @@ const ease = (u: number) => {
   return t * t * (3 - 2 * t);
 };
 
-export function HiveThree({ tiles, palette, round = false, width, height, animate = false, style }: {
+export function HiveThree({ tiles, palette, round = false, voidCount = 0, width, height, animate = false, style }: {
   tiles: Tile[];
   palette: Palette;
   /** Round the two-arm corners. Joints of three or more stay sharp boxes. */
   round?: boolean;
+  voidCount?: VoidCount;
   width: number;
   height: number;
   /** The live piece: rise, light, comb and orbit. Off for capture. */
@@ -55,7 +56,7 @@ export function HiveThree({ tiles, palette, round = false, width, height, animat
     host.appendChild(renderer.domElement);
 
     const scale = frameScale(width, height);
-    const hive = buildHive(tiles, palette, width / scale, height / scale, round);
+    const hive = buildHive(tiles, palette, width / scale, height / scale, round, voidCount);
     bornRef.current ??= performance.now();
     const born = bornRef.current;
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -264,7 +265,7 @@ export function HiveThree({ tiles, palette, round = false, width, height, animat
       renderer.dispose();
       renderer.forceContextLoss();
     };
-  }, [tiles, palette, round, width, height, animate]);
+  }, [tiles, palette, round, voidCount, width, height, animate]);
 
   return <div ref={hostRef} style={{ width, height, ...style }} />;
 }

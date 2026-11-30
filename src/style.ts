@@ -146,11 +146,13 @@ export const CORNERS = [
 ];
 
 export type Corners = (typeof CORNERS)[number]['name'];
+export type VoidCount = 0 | 1 | 2;
 
 export type Style = {
   palette: Palette;
   /** Elbows only. Joints of three or more stay sharp boxes. */
   corners: Corners;
+  void: VoidCount;
 };
 
 function pick<T extends { weight: number }>(items: T[], rnd: () => number): T {
@@ -180,5 +182,8 @@ function pickPalette(rnd: () => number): Palette {
 
 // Rolled after the structure, from the same generator.
 export function pickStyle(rnd: () => number): Style {
-  return { palette: pickPalette(rnd), corners: pick(CORNERS, rnd).name };
+  const palette = pickPalette(rnd);
+  const corners = pick(CORNERS, rnd).name;
+  const roll = rnd();
+  return { palette, corners, void: roll < 0.2 ? 1 : roll < 0.3 ? 2 : 0 };
 }

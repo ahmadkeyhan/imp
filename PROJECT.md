@@ -39,6 +39,7 @@ Style is rolled after the structure, from the same RNG (`pickStyle`):
 
 - Palette, about: Peach 35, Rose 21, Mist 18, Sand 14, Midnight 12 (percent). Midnight takes the end of each other range, so other seeds keep the palette they had.
 - Corners: Sharp 75, Round 25.
+- Void: zero gaps (75%), one (15%), or two (10%). Placement varies by layout. Each gap spans the 3.4 × 3.4 rod cross-section, is 1 world unit long, and starts 0.5 units beyond the face of a sharp joint or the tangent of a round elbow.
 
 ## How it is drawn
 
@@ -89,7 +90,7 @@ The dashed hex grid is off (`GRID = 0`). The live view draws the piece in; still
 
 `src/seed.ts` copies that file's seed parsing and sfc32. The contact sheet needs many generators on one page. The bootloader only makes one. Keep the two in sync. A short `?s=` is stripped to hex, sliced to 64 chars, and padded with `0`.
 
-Features published to the bootloader, and listed on the sheet: Footprint, Topology, Symmetry, Density, Palette, Corners, Paradoxes, Loops, Cells.
+Features published to the bootloader, and listed on the sheet: Footprint, Topology, Symmetry, Density, Palette, Corners, Void, Wanderer, Paradoxes, Loops, Cells.
 
 The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch, paints thumbnails through one shared `WebGLRenderer` (`paintHiveStill`), and can filter by trait. One context per hive would exhaust the browser.
 

@@ -1,6 +1,6 @@
 import { measureHive } from './hive.ts';
 import type { Hive } from './hive.ts';
-import type { Style } from './style.ts';
+import type { Style, VoidCount } from './style.ts';
 import { pickWanderers } from './wanderer.ts';
 
 export type Features = {
@@ -10,6 +10,7 @@ export type Features = {
   Density: string;
   Palette: string;
   Corners: string;
+  Void: VoidCount;
   Wanderer: number;
   Cells: number;
   Loops: number;
@@ -25,6 +26,7 @@ export function hiveFeatures(hive: Hive, style: Style): Features {
     Density: hive.density,
     Palette: style.palette.name,
     Corners: style.corners,
+    Void: style.void,
     Wanderer: pickWanderers(hive.tiles).length,
     Cells: measure.cells,
     Loops: measure.loops,

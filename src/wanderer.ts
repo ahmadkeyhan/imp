@@ -1,4 +1,4 @@
-import { NEIGHBORS, type Tile } from './hive.ts';
+import { hashHiveLayout, NEIGHBORS, type Tile } from './hive.ts';
 
 const SIDE_TURN = 2 * Math.PI / 3;
 const COUNT_WEIGHTS = [70, 20, 10] as const;
@@ -15,13 +15,7 @@ const POSES = [
 
 export function pickWanderers(tiles: Tile[]) {
   // Hash the layout so the trait is consistent in the live view and stills.
-  let hash = 2166136261;
-  for (const { q, r, name } of tiles) {
-    hash = Math.imul(hash ^ (q + 2), 16777619);
-    hash = Math.imul(hash ^ (r + 2), 16777619);
-    hash = Math.imul(hash ^ Number.parseInt(name, 2), 16777619);
-  }
-  hash >>>= 0;
+  let hash = hashHiveLayout(tiles);
   const [none, one, two] = COUNT_WEIGHTS;
   const roll = hash % (none + one + two);
   const count = roll < none ? 0 : roll < none + one ? 1 : 2;

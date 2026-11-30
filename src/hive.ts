@@ -134,6 +134,16 @@ export const NEIGHBORS: ReadonlyArray<readonly [number, number]> = [
   [-1, 1],
 ];
 
+export function hashHiveLayout(tiles: Tile[]): number {
+  let hash = 2166136261;
+  for (const { q, r, name } of tiles) {
+    hash = Math.imul(hash ^ (q + 2), 16777619);
+    hash = Math.imul(hash ^ (r + 2), 16777619);
+    hash = Math.imul(hash ^ Number.parseInt(name, 2), 16777619);
+  }
+  return hash >>> 0;
+}
+
 export type Tile = {
   q: number;
   r: number;

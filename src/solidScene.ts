@@ -18,11 +18,11 @@ import {
   WebGLRenderer,
   SRGBColorSpace,
 } from 'three';
-import { ART_H, ART_W, TILE_H, TILE_W, measureHive } from './hive.ts';
+import { ART_H, ART_W, TILE_H, TILE_W, hashHiveLayout, measureHive } from './hive.ts';
 import type { Tile } from './hive.ts';
 import { hiveFigureReady, makeHiveFigure } from './hiveFigure.ts';
 import { pickWanderers } from './wanderer.ts';
-import type { Palette } from './style.ts';
+import type { Palette, VoidCount } from './style.ts';
 import { DOWN, PX, RIGHT, VIEW, makeSolidCamera, screenToWorld } from './solidView.ts';
 
 // The first joint pops this long after the page is ready.
@@ -67,8 +67,10 @@ function hexCorners(): Array<[number, number]> {
 }
 
 // Round corner: inner radius is the outer radius minus the beam width.
-const BEAM = 3.4;
-const OUTER = BEAM + 0.22;
+const BEAM = 3.3;
+const VOID_LENGTH = .7;
+const VOID_OFFSET = 0;
+const OUTER = BEAM + 0;
 // The dashed hex board under the beams. 0 hides it.
 const GRID = 0;
 const INNER = OUTER - BEAM;
@@ -187,7 +189,7 @@ function elbowArms(open: boolean[]): [number, number] | null {
   return [arms[0], arms[1]];
 }
 
-function buildElbow(open: boolean[], end = EXT): BufferGeometry {
+function buildElbow(open: boolean[], end = EXT, voidSide = -1): BufferGeometry {
   const arms = elbowArms(open);
   if (!arms) throw new Error('elbow');
   const prof = beamProfile();
@@ -195,10 +197,14 @@ function buildElbow(open: boolean[], end = EXT): BufferGeometry {
   for (const i of arms) {
     const u = DIR[i];
     const { n, b } = axesFor(u);
-    appendSweep(bucket, prof, [
-      { p: u.clone().multiplyScalar(BEND), n, b },
-      { p: u.clone().multiplyScalar(end), n, b },
-    ], false, true);
+    const frame = (reach: number) => ({ p: u.clone().multiplyScalar(reach), n, b });
+    const gap = BEND + VOID_OFFSET;
+    if (i === voidSide) {
+      appendSweep(bucket, prof, [frame(BEND), frame(gap)], false, true);
+      appendSweep(bucket, prof, [frame(gap + VOID_LENGTH), frame(end)], true, true);
+    } else {
+      appendSweep(bucket, prof, [frame(BEND), frame(end)], false, true);
+    }
   }
   appendElbow(bucket, prof, DIR[arms[0]], DIR[arms[1]]);
   const geo = new BufferGeometry();
@@ -505,7 +511,9 @@ export type SolidHive = {
   tick: (live: { time: number; field: number; snap: number; night: number; cursor: Vector2 }) => void;
 };
 
-export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH = ART_H, round = false): SolidHive {
+type Rod = { mesh: Mesh; axis: 0 | 1 | 2; sign: number; side: number; beyondVoid?: Mesh };
+
+export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH = ART_H, round = false, voidCount: VoidCount = 0): SolidHive {
   const scene = new Scene();
   const camera = makeSolidCamera(viewW, viewH);
   const pointer = new Vector2();
@@ -523,8 +531,28 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   // step is 12 units along one world axis. The flat position differs from this
   // only along VIEW, until a loop closes: that last beam cannot meet.
   const walk = walkJoints(tiles, measure.order);
-  const parts: Array<{ group: Group; lift: Vector3; rods: Array<{ mesh: Mesh; axis: 0 | 1 | 2; sign: number; side: number }>; elbow: Mesh | null; hub: Mesh | null; index: number; mask: string }> = [];
+  const parts: Array<{ group: Group; lift: Vector3; rods: Rod[]; elbow: Mesh | null; hub: Mesh | null; index: number; mask: string; voidSide: number }> = [];
   const shortElbows = new Map<string, BufferGeometry>();
+  const seats = pickWanderers(tiles);
+  const voidSides = new Map<number, number>();
+  if (voidCount > 0) {
+    let candidates = tiles.flatMap(({ name }, index) =>
+      [...name].flatMap((digit, side) =>
+        digit === '1' && !seats.some((seat) => seat.index === index && seat.arm === side)
+          ? [{ index, side }]
+          : [],
+      ),
+    );
+    let hash = hashHiveLayout(tiles);
+    for (let i = 0; i < voidCount && candidates.length > 0; i++) {
+      hash = (Math.imul(hash, 1664525) + 1013904223) >>> 0;
+      const { index, side } = candidates[Math.floor((hash / 4294967296) * candidates.length)];
+      voidSides.set(index, side);
+      const neighbor = walk.neighbor(index, side);
+      const opposite = (side + 3) % 6;
+      candidates = candidates.filter((arm) => arm.index !== index && (arm.index !== neighbor || arm.side !== opposite));
+    }
+  }
   const shared = {
     uSnap: { value: 0 },
   };
@@ -583,13 +611,15 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     group.position.copy(screenToWorld(cx, cy));
     material.uniforms.uCenter.value = group.position;
     const open = [...tile.name].map((digit) => digit === '1');
-    const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index, mask: '' };
+    const voidSide = voidSides.get(index) ?? -1;
+    const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index, mask: '', voidSide };
     if (round && elbowArms(open)) {
       const mask = open.map((bit) => (bit ? '1' : '0')).join('');
-      let elbow = elbows.get(mask);
+      const key = `${mask}:${voidSide}`;
+      let elbow = elbows.get(key);
       if (!elbow) {
-        elbow = buildElbow(open);
-        elbows.set(mask, elbow);
+        elbow = buildElbow(open, EXT, voidSide);
+        elbows.set(key, elbow);
       }
       part.elbow = new Mesh(elbow, cutAt(elbowArms(open) as [number, number]));
       part.mask = mask;
@@ -602,7 +632,14 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
         const rod = new Mesh(rodGeo, cutAt([side]));
         placeRod(rod, RODS[side].axis, RODS[side].sign);
         group.add(rod);
-        part.rods.push({ mesh: rod, axis: RODS[side].axis, sign: RODS[side].sign, side });
+        const { axis, sign } = RODS[side];
+        const entry: Rod = { mesh: rod, axis, sign, side };
+        if (side === voidSide) {
+          entry.beyondVoid = new Mesh(rodGeo, rod.material);
+          placeRod(entry.beyondVoid, axis, sign);
+          group.add(entry.beyondVoid);
+        }
+        part.rods.push(entry);
       }
     }
     part.lift.copy(walk.lift[index]);
@@ -611,7 +648,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     groups.push({ group });
   }
 
-  const figures = pickWanderers(tiles).map((seat) => {
+  const figures = seats.map((seat) => {
     const figure = makeHiveFigure(seat.mirrored, seat.rotation);
     figure.group.position.copy(DIR[seat.arm]).multiplyScalar(2.5).addScaledVector(DIR[seat.normal], BEAM / 2);
     const part = parts.find(({ index }) => index === seat.index)!;
@@ -763,11 +800,19 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const span01 = (t: number, from: number, length: number) => Math.min(1, Math.max(0, (t - from) / length));
   // From small, past full size, and back.
   const pop = (u: number) => 1 + 3.2 * (u - 1) ** 3 + 2.2 * (u - 1) ** 2;
-  const setRod = (rod: { mesh: Mesh; axis: 0 | 1 | 2; sign: number }, from: number, to: number) => {
-    rod.mesh.visible = to - from > 0.02;
-    rod.mesh.scale.x = Math.max(0.001, (to - from) / (EXT - HUB));
-    rod.mesh.position.setComponent(rod.axis, (rod.sign * (from + to)) / 2);
+  const setRodSegment = (mesh: Mesh, rod: Rod, from: number, to: number) => {
+    mesh.visible = to - from > 0.02;
+    mesh.scale.x = Math.max(0.001, (to - from) / (EXT - HUB));
+    mesh.position.setComponent(rod.axis, (rod.sign * (from + to)) / 2);
   };
+  const setRod = (rod: Rod, from: number, to: number) => {
+    const gap = HUB + VOID_OFFSET;
+    setRodSegment(rod.mesh, rod, from, rod.beyondVoid ? Math.min(to, gap) : to);
+    if (rod.beyondVoid) setRodSegment(rod.beyondVoid, rod, Math.max(from, gap + VOID_LENGTH), to);
+  };
+  for (const part of parts) {
+    for (const rod of part.rods) if (rod.beyondVoid) setRod(rod, HUB, EXT);
+  }
 
   const assemble = (seconds: number) => {
     const done = seconds >= buildTime;
@@ -825,16 +870,15 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       const end = open ? REACH + 0.02 : EXT;
       for (const part of parts) {
         for (const rod of part.rods) {
-          rod.mesh.scale.x = (end - BEAM / 2) / (EXT - BEAM / 2);
-          const center = (rod.sign * (BEAM / 2 + end)) / 2;
-          rod.mesh.position.setComponent(rod.axis, center);
+          setRod(rod, HUB, end);
         }
         if (part.elbow) {
           const cache = open ? shortElbows : elbows;
-          let geo = cache.get(part.mask);
+          const key = `${part.mask}:${part.voidSide}`;
+          let geo = cache.get(key);
           if (!geo) {
-            geo = buildElbow([...part.mask].map((d) => d === '1'), end);
-            cache.set(part.mask, geo);
+            geo = buildElbow([...part.mask].map((d) => d === '1'), end, part.voidSide);
+            cache.set(key, geo);
           }
           part.elbow.geometry = geo;
         }
@@ -917,6 +961,7 @@ export function paintHiveStill(
   height: number,
   token: { ok: boolean },
   round = false,
+  voidCount: VoidCount = 0,
 ) {
   queue.push(() => {
     if (!token.ok) return;
@@ -927,7 +972,7 @@ export function paintHiveStill(
     shared.setClearColor(0x000000, 0);
     shared.outputColorSpace = SRGBColorSpace;
     shared.localClippingEnabled = true;
-    const hive = buildHive(tiles, palette, ART_W, ART_H, round);
+    const hive = buildHive(tiles, palette, ART_W, ART_H, round, voidCount);
     shared.render(hive.scene, hive.camera);
     if (token.ok) {
       target.width = Math.round(width * dpr);

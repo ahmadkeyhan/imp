@@ -27,6 +27,7 @@ const TRAITS: Array<keyof Features> = [
   'Density',
   'Palette',
   'Corners',
+  'Void',
   'Wanderer',
   'Paradoxes',
   'Loops',
@@ -88,7 +89,7 @@ function Thumb({ entry }: { entry: Entry }) {
     const canvas = ref.current;
     if (!canvas) return;
     const token = { ok: true };
-    paintHiveStill(entry.hive.tiles, entry.art.palette, canvas, width, height, token, entry.art.corners === 'Round');
+    paintHiveStill(entry.hive.tiles, entry.art.palette, canvas, width, height, token, entry.art.corners === 'Round', entry.art.void);
     return () => {
       token.ok = false;
     };
