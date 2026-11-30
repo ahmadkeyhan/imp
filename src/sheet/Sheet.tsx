@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { hiveFeatures } from '../features.ts';
 import type { Features } from '../features.ts';
-import { ART_H, ART_W, generateHive } from '../hive.ts';
+import { ART_H, ART_W, generateHive, measureHive } from '../hive.ts';
 import type { Hive } from '../hive.ts';
 import { randomHash, seeded } from '../seed.ts';
 import { paintHiveStill } from '../solidScene.ts';
 import { pickStyle } from '../style.ts';
 import type { Style } from '../style.ts';
 
+type SheetMetrics = Features & { Cells: number; Loops: number; Paradoxes: number };
+
 type Entry = {
   hash: string;
   hive: Hive;
   art: Style;
-  features: Features;
+  metrics: SheetMetrics;
   ms: number;
   /** Set when another seed in this batch drew the same beams. */
   match: number | null;
@@ -20,7 +22,7 @@ type Entry = {
 
 const SIZES = [48, 96, 192];
 const THUMB = 220;
-const TRAITS: Array<keyof Features> = [
+const METRICS: Array<keyof SheetMetrics> = [
   'Topology',
   'Footprint',
   'Symmetry',
@@ -28,7 +30,7 @@ const TRAITS: Array<keyof Features> = [
   'Palette',
   'Corners',
   'Void',
-  'Wanderer',
+  'Character',
   'Paradoxes',
   'Loops',
   'Cells',
@@ -49,7 +51,14 @@ function makeBatch(count: number): Entry[] {
     const hive = generateHive(rnd);
     const ms = performance.now() - start;
     const art = pickStyle(rnd);
-    return { hash, hive, art, features: hiveFeatures(hive, art), ms, match: null };
+    const measure = measureHive(hive.tiles);
+    const metrics = {
+      ...hiveFeatures(hive, art, measure),
+      Cells: measure.cells,
+      Loops: measure.loops,
+      Paradoxes: measure.paradoxes,
+    };
+    return { hash, hive, art, metrics, ms, match: null };
   });
   const groups = new Map<string, Entry[]>();
   for (const entry of entries) {
@@ -140,23 +149,23 @@ function Histogram({ title, rows, total, active, onPick }: {
 export default function Sheet() {
   const [size, setSize] = useState(96);
   const [batch, setBatch] = useState(() => makeBatch(96));
-  const [filters, setFilters] = useState<Partial<Record<keyof Features, string>>>({});
+  const [filters, setFilters] = useState<Partial<Record<keyof SheetMetrics, string>>>({});
 
   const shown = useMemo(
     () =>
       batch
         .filter((entry) =>
-          TRAITS.every((trait) => filters[trait] === undefined || String(entry.features[trait]) === filters[trait]),
+          METRICS.every((metric) => filters[metric] === undefined || String(entry.metrics[metric]) === filters[metric]),
         )
         .sort((a, b) => (a.match ?? Infinity) - (b.match ?? Infinity)),
     [batch, filters],
   );
 
-  const pick = (trait: keyof Features, value: string | null) =>
+  const pick = (metric: keyof SheetMetrics, value: string | null) =>
     setFilters((current) => {
       const next = { ...current };
-      if (value === null) delete next[trait];
-      else next[trait] = value;
+      if (value === null) delete next[metric];
+      else next[metric] = value;
       return next;
     });
 
@@ -192,14 +201,14 @@ export default function Sheet() {
       </header>
 
       <div className="stats">
-        {TRAITS.map((trait) => (
+        {METRICS.map((metric) => (
           <Histogram
-            key={trait}
-            title={trait}
-            rows={tally(batch, (entry) => entry.features[trait])}
+            key={metric}
+            title={metric}
+            rows={tally(batch, (entry) => entry.metrics[metric])}
             total={batch.length}
-            active={filters[trait] ?? null}
-            onPick={(value) => pick(trait, value)}
+            active={filters[metric] ?? null}
+            onPick={(value) => pick(metric, value)}
           />
         ))}
       </div>
@@ -215,15 +224,15 @@ export default function Sheet() {
           >
             <Thumb entry={entry} />
             <span className="caption">
-              <strong>{entry.features.Topology}</strong>
-              {entry.features.Symmetry !== 'None' && <strong>{entry.features.Symmetry}</strong>}
+              <strong>{entry.metrics.Topology}</strong>
+              {entry.metrics.Symmetry !== 'None' && <strong>{entry.metrics.Symmetry}</strong>}
               {entry.match !== null && <em>match {entry.match}</em>}
               <span>
-                {entry.features.Footprint} · {entry.features.Density} · {entry.features.Paradoxes} of{' '}
-                {entry.features.Loops} loops break
+                {entry.metrics.Footprint} · {entry.metrics.Density} · {entry.metrics.Paradoxes} of{' '}
+                {entry.metrics.Loops} loops break
               </span>
-              <span>{entry.features.Palette}</span>
-              {entry.features.Wanderer > 0 && <span>Wanderer · {entry.features.Wanderer}</span>}
+              <span>{entry.metrics.Palette}</span>
+              {entry.metrics.Character !== 'None' && <span>{entry.metrics.Character}</span>}
               <code>{entry.hash.slice(0, 8)}</code>
             </span>
           </a>

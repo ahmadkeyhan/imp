@@ -21,7 +21,7 @@ import {
 import { ART_H, ART_W, TILE_H, TILE_W, hashHiveLayout, measureHive } from './hive.ts';
 import type { Tile } from './hive.ts';
 import { hiveFigureReady, makeHiveFigure } from './hiveFigure.ts';
-import { pickWanderers } from './wanderer.ts';
+import { pickCharacter } from './wanderer.ts';
 import type { Palette, VoidCount } from './style.ts';
 import { DOWN, PX, RIGHT, VIEW, makeSolidCamera, screenToWorld } from './solidView.ts';
 
@@ -30,7 +30,7 @@ const START_S = 0.3;
 const REACH = 6;
 const EXT = REACH + 3;
 const BLEED = 0.45;
-const WANDERER_FADE_S = 0.16;
+const FIGURE_FADE_S = 0.16;
 export const REST_ANGLE = 1e-4;
 
 const NEIGHBORS = [
@@ -533,12 +533,12 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const walk = walkJoints(tiles, measure.order);
   const parts: Array<{ group: Group; lift: Vector3; rods: Rod[]; elbow: Mesh | null; hub: Mesh | null; index: number; mask: string; voidSide: number }> = [];
   const shortElbows = new Map<string, BufferGeometry>();
-  const seats = pickWanderers(tiles);
+  const seat = pickCharacter(tiles);
   const voidSides = new Map<number, number>();
   if (voidCount > 0) {
     let candidates = tiles.flatMap(({ name }, index) =>
       [...name].flatMap((digit, side) =>
-        digit === '1' && !seats.some((seat) => seat.index === index && seat.arm === side)
+        digit === '1' && (seat?.index !== index || seat.arm !== side)
           ? [{ index, side }]
           : [],
       ),
@@ -648,13 +648,13 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     groups.push({ group });
   }
 
-  const figures = seats.map((seat) => {
-    const figure = makeHiveFigure(seat.mirrored, seat.rotation);
+  const figure = seat && makeHiveFigure(seat.name, seat.mirrored, seat.rotation);
+  if (seat && figure) {
     figure.group.position.copy(DIR[seat.arm]).multiplyScalar(2.5).addScaledVector(DIR[seat.normal], BEAM / 2);
+    if (seat.name === 'Gazer') figure.group.position.addScaledVector(DIR[seat.flank], BEAM / 2);
     const part = parts.find(({ index }) => index === seat.index)!;
     part.group.add(figure.group);
-    return figure;
-  });
+  }
   let figureBuilt = true;
   let figureFade = 1;
 
@@ -817,12 +817,10 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const assemble = (seconds: number) => {
     const done = seconds >= buildTime;
     figureBuilt = done;
-    if (!done) {
+    if (!done && figure) {
       figureFade = 0;
-      for (const { group } of figures) {
-        group.material.opacity = 0;
-        group.visible = false;
-      }
+      figure.group.material.opacity = 0;
+      figure.group.visible = false;
     }
     for (const part of parts) {
       const here = START_S + (landing.get(part.index) ?? 0) * STROKE_S;
@@ -850,15 +848,12 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
 
   const orbit = (yaw: number, pitch: number, dt: number): number => {
     const angle = Math.hypot(yaw, pitch);
-    if (figures.length) {
-      const step = dt / WANDERER_FADE_S;
+    if (figure) {
+      const step = dt / FIGURE_FADE_S;
       const direction = figureBuilt && angle === 0 ? 1 : -1;
       figureFade = Math.min(1, Math.max(0, figureFade + direction * step));
-      const opacity = figureFade * figureFade * (3 - 2 * figureFade);
-      for (const { group } of figures) {
-        group.material.opacity = opacity;
-        group.visible = figureFade > 0;
-      }
+      figure.group.material.opacity = figureFade * figureFade * (3 - 2 * figureFade);
+      figure.group.visible = figureFade > 0;
     }
     const t = Math.min(1, angle / 0.22);
     const amount = t * t * (3 - 2 * t);
@@ -923,7 +918,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     groups,
     bases,
     dispose: () => {
-      for (const figure of figures) figure.dispose();
+      figure?.dispose();
       jointGeo.dispose();
       rodGeo.dispose();
       for (const elbow of elbows.values()) elbow.dispose();

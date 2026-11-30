@@ -90,7 +90,7 @@ The dashed hex grid is off (`GRID = 0`). The live view draws the piece in; still
 
 `src/seed.ts` copies that file's seed parsing and sfc32. The contact sheet needs many generators on one page. The bootloader only makes one. Keep the two in sync. A short `?s=` is stripped to hex, sliced to 64 chars, and padded with `0`.
 
-Features published to the bootloader, and listed on the sheet: Footprint, Topology, Symmetry, Density, Palette, Corners, Void, Wanderer, Paradoxes, Loops, Cells.
+The bootloader publishes Footprint, Topology, Symmetry, Density, Palette, Corners, Void, and Character. Character is Gazer, Wanderer, or None. Gazer gets first choice of a clear top edge on a 20% placement roll. When Gazer has no placement, Wanderer gets its usual 30% roll. Both character sprites include their full cast shadows. The contact sheet also shows Cells, Loops, and Paradoxes as filterable diagnostics.
 
 The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch, paints thumbnails through one shared `WebGLRenderer` (`paintHiveStill`), and can filter by trait. One context per hive would exhaust the browser.
 

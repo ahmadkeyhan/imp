@@ -1,7 +1,7 @@
 import { measureHive } from './hive.ts';
 import type { Hive } from './hive.ts';
 import type { Style, VoidCount } from './style.ts';
-import { pickWanderers } from './wanderer.ts';
+import { pickCharacter } from './wanderer.ts';
 
 export type Features = {
   Footprint: string;
@@ -11,14 +11,10 @@ export type Features = {
   Palette: string;
   Corners: string;
   Void: VoidCount;
-  Wanderer: number;
-  Cells: number;
-  Loops: number;
-  Paradoxes: number;
+  Character: 'Gazer' | 'Wanderer' | 'None';
 };
 
-export function hiveFeatures(hive: Hive, style: Style): Features {
-  const measure = measureHive(hive.tiles);
+export function hiveFeatures(hive: Hive, style: Style, measure = measureHive(hive.tiles)): Features {
   return {
     Footprint: hive.footprint,
     Topology: measure.topology,
@@ -27,9 +23,6 @@ export function hiveFeatures(hive: Hive, style: Style): Features {
     Palette: style.palette.name,
     Corners: style.corners,
     Void: style.void,
-    Wanderer: pickWanderers(hive.tiles).length,
-    Cells: measure.cells,
-    Loops: measure.loops,
-    Paradoxes: measure.paradoxes,
+    Character: pickCharacter(hive.tiles)?.name ?? 'None',
   };
 }
