@@ -89,7 +89,7 @@ const CUT_NORMAL = DIR.map((arm) => arm.clone().addScaledVector(VIEW, -arm.dot(V
 
 type ProfilePoint = { a: number; b: number; na: number; nb: number };
 type SweepFrame = { p: Vector3; n: Vector3; b: Vector3 };
-type Bucket = { pos: number[]; nrm: number[]; idx: number[] };
+type Bucket = { pos: number[]; nrm: number[]; section: number[]; idx: number[] };
 
 // Sharp square. Each corner is two vertices so the edge stays a hard crease.
 function beamProfile(): ProfilePoint[] {
@@ -114,10 +114,11 @@ function axesFor(u: Vector3): { n: Vector3; b: Vector3 } {
   return { n, b };
 }
 
-function addVert(bucket: Bucket, p: Vector3, normal: Vector3): number {
+function addVert(bucket: Bucket, p: Vector3, normal: Vector3, s: number, t: number, sectionKind = 1): number {
   const index = bucket.pos.length / 3;
   bucket.pos.push(p.x, p.y, p.z);
   bucket.nrm.push(normal.x, normal.y, normal.z);
+  bucket.section.push(s, t, sectionKind);
   return index;
 }
 
@@ -135,7 +136,7 @@ function triOut(bucket: Bucket, ia: number, ib: number, ic: number, out: Vector3
   else bucket.idx.push(ia, ib, ic);
 }
 
-function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[], cap0: boolean, cap1: boolean, endNormal?: Vector3) {
+function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[], cap0: boolean, cap1: boolean, endNormal?: Vector3, voidLip = false) {
   const rings: number[][] = [];
   for (const frame of frames) {
     const ring: number[] = [];
@@ -145,7 +146,7 @@ function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[],
       const p = frame.p.clone().addScaledVector(frame.n, pt.a).addScaledVector(frame.b, pt.b);
       if (cut && axis) p.addScaledVector(axis, (cut.dot(frame.p) - cut.dot(p)) / cut.dot(axis));
       const normal = frame.n.clone().multiplyScalar(pt.na).addScaledVector(frame.b, pt.nb).normalize();
-      ring.push(addVert(bucket, p, normal));
+      ring.push(addVert(bucket, p, normal, (pt.na === 0 ? pt.a : pt.b) / (BEAM / 2), 0, voidLip ? 2 : 1));
     }
     rings.push(ring);
   }
@@ -159,10 +160,10 @@ function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[],
     }
   }
   const cap = (frame: SweepFrame, ring: number[], outward: Vector3) => {
-    const center = addVert(bucket, frame.p, outward);
-    const rim = ring.map((vi) => {
+    const center = addVert(bucket, frame.p, outward, 0, 0);
+    const rim = ring.map((vi, i) => {
       const p = new Vector3().fromArray(bucket.pos, vi * 3);
-      return addVert(bucket, p, outward);
+      return addVert(bucket, p, outward, prof[i].a / (BEAM / 2), prof[i].b / (BEAM / 2));
     });
     for (let j = 0; j < count; j++) triOut(bucket, center, rim[j], rim[(j + 1) % count], outward);
   };
@@ -201,7 +202,7 @@ function buildElbow(open: boolean[], voidSide: number): BufferGeometry {
   const arms = elbowArms(open);
   if (!arms) throw new Error('elbow');
   const prof = beamProfile();
-  const bucket: Bucket = { pos: [], nrm: [], idx: [] };
+  const bucket: Bucket = { pos: [], nrm: [], section: [], idx: [] };
   for (const i of arms) {
     const u = DIR[i];
     const { n, b } = axesFor(u);
@@ -209,7 +210,7 @@ function buildElbow(open: boolean[], voidSide: number): BufferGeometry {
     const gap = BEND + VOID_OFFSET;
     if (i === voidSide) {
       appendSweep(bucket, prof, [frame(BEND), frame(gap)], false, true);
-      appendSweep(bucket, prof, [frame(gap + VOID_LENGTH), frame(REACH)], true, true, CUT_NORMAL[i]);
+      appendSweep(bucket, prof, [frame(gap + VOID_LENGTH), frame(REACH)], true, true, CUT_NORMAL[i], true);
     } else {
       appendSweep(bucket, prof, [frame(BEND), frame(REACH)], false, true, CUT_NORMAL[i]);
     }
@@ -221,11 +222,11 @@ function buildElbow(open: boolean[], voidSide: number): BufferGeometry {
 function buildCutRod(side: number, start: number): BufferGeometry {
   const axis = DIR[side];
   const { n, b } = axesFor(axis);
-  const bucket: Bucket = { pos: [], nrm: [], idx: [] };
+  const bucket: Bucket = { pos: [], nrm: [], section: [], idx: [] };
   appendSweep(bucket, beamProfile(), [
     { p: axis.clone().multiplyScalar(start), n, b },
     { p: axis.clone().multiplyScalar(REACH), n, b },
-  ], true, true, CUT_NORMAL[side]);
+  ], start > BEAM / 2, true, CUT_NORMAL[side], start > BEAM / 2);
   return sweepGeometry(bucket);
 }
 
@@ -233,6 +234,7 @@ function sweepGeometry(bucket: Bucket): BufferGeometry {
   const geo = new BufferGeometry();
   geo.setAttribute('position', new Float32BufferAttribute(bucket.pos, 3));
   geo.setAttribute('normal', new Float32BufferAttribute(bucket.nrm, 3));
+  geo.setAttribute('beamSection', new Float32BufferAttribute(bucket.section, 3));
   geo.setIndex(bucket.idx);
   geo.computeBoundingSphere();
   return geo;
@@ -267,11 +269,18 @@ function clipPlanes(cx: number, cy: number, corners: Array<[number, number]>): P
 const SOLID_VERT = `
   varying vec3 vNormal;
   varying vec3 vWorld;
+  #ifdef IRIDESCENT
+    attribute vec3 beamSection;
+    varying vec3 vBeamSection;
+  #endif
   #include <clipping_planes_pars_vertex>
   void main() {
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
     vNormal = normalize(mat3(modelMatrix) * normal);
     vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
+    #ifdef IRIDESCENT
+      vBeamSection = beamSection;
+    #endif
     #include <clipping_planes_vertex>
     gl_Position = projectionMatrix * mvPosition;
   }
@@ -301,6 +310,36 @@ const SOLID_FRAG = `
   uniform vec3 uCenter;
   uniform float uSnap;
   uniform float uHalf;
+  #ifdef IRIDESCENT
+    uniform vec3 uView;
+    uniform bool uAssembled;
+    uniform vec3 uVoidDirection;
+    uniform float uVoidStart;
+    uniform float uOrbitAmount;
+
+    // Intersect the reflected ray with a finite rectangular studio light.
+    vec3 panel(vec3 point, vec3 ray, vec3 direction, vec2 size, vec3 left, vec3 right) {
+      vec3 axis = normalize(direction);
+      float incidence = dot(ray, axis);
+      if (incidence <= 0.0) return vec3(0.0);
+      vec3 hit = point + ray * ((72.0 - dot(point, axis)) / incidence);
+      vec3 horizontal = normalize(cross(vec3(0.0, 1.0, 0.0), axis));
+      vec2 uv = vec2(dot(hit, horizontal), dot(hit, cross(axis, horizontal))) / size;
+      float coverage = 1.0 - smoothstep(0.64, 1.18, max(abs(uv.x), abs(uv.y)));
+      return coverage * mix(left, right, smoothstep(-0.82, 0.82, uv.x + uv.y * 0.35));
+    }
+    varying vec3 vBeamSection;
+
+    // Measure the outline of the joined face. At a reentrant corner both
+    // arms continue past the hub and the nearest boundary is the corner tip.
+    float jointEdge(vec2 p, vec2 arms) {
+      vec2 inset = 1.0 - abs(p) / uHalf;
+      if (arms.x > 0.5 && arms.y > 0.5) return length(max(inset, 0.0));
+      if (arms.x > 0.5) return abs(inset.y);
+      if (arms.y > 0.5) return abs(inset.x);
+      return min(abs(inset.x), abs(inset.y));
+    }
+  #endif
   #include <clipping_planes_pars_fragment>
 
   const float SEAM = 4.2;
@@ -379,6 +418,64 @@ const SOLID_FRAG = `
     vec3 key = normalize(vec3(0.45, -1.35, 0.22) + uRight * uPointer.x * 1.15 + uDown * uPointer.y * 1.15);
     float nd = dot(n, key);
     color = mix(color, mix(color, uShade, 0.5), smoothstep(0.25, -0.25, nd) * min(1.0, length(uPointer)));
+
+    #ifdef IRIDESCENT
+      // Follow the square profile around bends and across the sheared caps.
+      float edge = 1.0 - max(abs(vBeamSection.x), abs(vBeamSection.y));
+      if (vBeamSection.z < 0.5) {
+        vec3 arms = vec3(
+          offset.x < 0.0 ? uHasNeg[0] : uHasPos[0],
+          offset.y < 0.0 ? uHasNeg[1] : uHasPos[1],
+          offset.z < 0.0 ? uHasNeg[2] : uHasPos[2]
+        );
+        // A flush void exposes the hub face that this arm normally continues.
+        if (uVoidStart == uHalf && dot(offset, uVoidDirection) > 0.0) {
+          arms *= 1.0 - abs(uVoidDirection);
+        }
+        // A connected hub face is internal once the rods have finished growing.
+        if (vBeamSection.z < -0.5 && uAssembled && dot(abs(n), arms) > 0.99) discard;
+        edge = facing == 0 ? jointEdge(offset.yz, arms.yz)
+             : facing == 1 ? jointEdge(offset.xz, arms.xz)
+                           : jointEdge(offset.xy, arms.xy);
+      }
+      // The lip belongs to the detached arm. Adjacent rods can share the hub face.
+      if (vBeamSection.z > 1.5) {
+        float lip = dot(offset, uVoidDirection) - uVoidStart - ${VOID_LENGTH};
+        edge = min(edge, max(lip, 0.0) / uHalf);
+      }
+
+      vec3 dx = dFdx(vWorld), dy = dFdy(vWorld);
+      vec3 slope = cross(dy, n) * dFdx(edge) + cross(n, dx) * dFdy(edge);
+      slope *= sign(dot(dx, cross(dy, n)));
+      // Average the bevel over a pixel so a subpixel ridge cannot sample
+      // a different studio panel on every other pixel of a diagonal.
+      float width = max(fwidth(edge), 0.0001);
+      float lo = max(0.0, edge - 0.5 * width);
+      float hi = max(lo + 0.0001, edge + 0.5 * width);
+      float bevel = (exp(-10.0 * lo) - exp(-10.0 * hi)) / (10.0 * (hi - lo));
+      vec3 bevelNormal = normalize(n - slope / max(length(slope), 0.000001) * bevel);
+      // Shear caps project to a line at rest but can still cover isolated samples.
+      if (abs(dot(n, uView)) < 0.00001) discard;
+      vec3 ray = reflect(-uView, bevelNormal);
+      // Both halves of an impossible join share an artboard position but differ
+      // in depth. Introduce that depth only as orbit reveals the actual geometry.
+      vec3 artboard = uRight * dot(rel, uRight) + uDown * dot(rel, uDown);
+      vec3 point = mix(artboard, rel, uOrbitAmount);
+      // Translate the lighting rig under the cursor without shifting the grain.
+      vec3 lightOrigin = point - 24.0 * (uRight * uPointer.x + uDown * uPointer.y);
+      color = vec3(0.018, 0.020, 0.030);
+      color += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(39.0, 49.0),
+        vec3(0.38,0.62,1.0), vec3(1.0,0.72,0.92));
+      color += panel(lightOrigin, ray, vec3(-0.45,0.63,0.64), vec2(38.0, 46.0),
+        vec3(0.03,0.95,0.69), vec3(0.79,0.16,1.0));
+      color += panel(lightOrigin, ray, vec3(0.77,0.55,-0.21), vec2(28.0, 34.0),
+        vec3(1.0,0.30,0.12), vec3(1.0,0.89,0.39));
+      // At the silhouette the outermost pixel averages the polished rim.
+      // Fade the narrow panel glints within its footprint.
+      color = mix(vec3(0.10, 0.105, 0.14), color, smoothstep(0.0, width * 0.5, edge));
+      color += panel(lightOrigin, ray, vec3(0.2,-0.65,0.74), vec2(13.0, 63.0),
+        vec3(0.42,0.81,1.0), vec3(0.98,0.97,1.0));
+    #endif
 
     vec2 screen = vec2(dot(vWorld, uRight), dot(vWorld, uDown));
     color += (grit(screen) - 0.5) * 0.012;
@@ -544,6 +641,15 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const corners = hexCorners();
   const jointGeo = new BoxGeometry(BEAM, BEAM, BEAM);
   const rodGeo = new BoxGeometry(EXT - BEAM / 2, BEAM, BEAM);
+  if (palette.finish) {
+    for (const geo of [jointGeo, rodGeo]) {
+      const section = new Float32BufferAttribute(geo.attributes.position.count * 3, 3);
+      if (geo === jointGeo) {
+        for (let i = 0; i < section.count; i++) section.setZ(i, -1);
+      }
+      geo.setAttribute('beamSection', section);
+    }
+  }
   const elbows = new Map<string, BufferGeometry>();
   const materials: ShaderMaterial[] = [];
   const groups: Array<{ group: Group }> = [];
@@ -577,14 +683,21 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     }
   }
   const shared = {
+    uAssembled: { value: true },
     uSnap: { value: 0 },
+    uView: { value: VIEW.clone() },
+    uOrbitAmount: { value: 0 },
   };
+  const beamDefines = palette.finish === 'iridescent' ? { IRIDESCENT: 1 } : {};
 
   for (let index = 0; index < tiles.length; index++) {
     const tile = tiles[index];
     if (tile.name === '000000') continue;
     const cx = tile.x + TILE_W / 2;
     const cy = tile.y + TILE_H / 2;
+    const open = [...tile.name].map((digit) => digit === '1');
+    const voidSide = voidSides.get(index) ?? -1;
+    const roundedArms = round && elbowArms(open);
     const material = new ShaderMaterial({
       uniforms: {
         uOrigin: { value: origin },
@@ -592,6 +705,8 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
         uDown: { value: DOWN },
         uSpan: { value: 20 },
         uHalf: { value: BEAM / 2 },
+        uVoidDirection: { value: DIR[voidSide] ?? new Vector3() },
+        uVoidStart: { value: (roundedArms ? BEND : BEAM / 2) + VOID_OFFSET },
         uTopMid: { value: srgb(palette.topMid) },
         uTopLow: { value: srgb(palette.topLow) },
         uBlush: { value: srgb(palette.blush) },
@@ -609,6 +724,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       },
       vertexShader: SOLID_VERT,
       fragmentShader: SOLID_FRAG,
+      defines: beamDefines,
       clipping: true,
       clippingPlanes: clipPlanes(cx, cy, corners),
       // The camera's flipped frustum reverses winding. BackSide keeps the
@@ -623,6 +739,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
         uniforms: material.uniforms,
         vertexShader: SOLID_VERT,
         fragmentShader: SOLID_FRAG,
+        defines: beamDefines,
         clipping: true,
         clippingPlanes: sides.map((side) => planes[EDGE_DIGIT.indexOf(side)]),
         side: BackSide,
@@ -633,10 +750,8 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     const group = new Group();
     group.position.copy(screenToWorld(cx, cy));
     material.uniforms.uCenter.value = group.position;
-    const open = [...tile.name].map((digit) => digit === '1');
-    const voidSide = voidSides.get(index) ?? -1;
     const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index };
-    if (round && elbowArms(open)) {
+    if (roundedArms) {
       const mask = open.map((bit) => (bit ? '1' : '0')).join('');
       const key = `${mask}:${voidSide}`;
       let elbow = elbows.get(key);
@@ -644,7 +759,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
         elbow = buildElbow(open, voidSide);
         elbows.set(key, elbow);
       }
-      part.elbow = new Mesh(elbow, cutAt(elbowArms(open) as [number, number]));
+      part.elbow = new Mesh(elbow, cutAt(roundedArms));
       group.add(part.elbow);
     } else {
       part.hub = new Mesh(jointGeo, cutAt([]));
@@ -858,6 +973,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
 
   const assemble = (seconds: number) => {
     const done = seconds >= buildTime;
+    shared.uAssembled.value = done;
     figureBuilt = done;
     if (!done && figure) {
       figureFade = 0;
@@ -899,6 +1015,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     }
     const t = Math.min(1, angle / 0.22);
     const amount = t * t * (3 - 2 * t);
+    shared.uOrbitAmount.value = amount;
     const open = angle > REST_ANGLE;
     parts.forEach((part, i) => {
       // Sliding along VIEW is invisible from the resting camera, so the whole
@@ -911,6 +1028,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       .multiply(new Quaternion().setFromAxisAngle(RIGHT, pitch));
     const pivot = origin.clone().lerp(middle, amount);
     const offset = rest.position.clone().sub(origin).setLength(80 + 100 * amount).applyQuaternion(turnBy);
+    shared.uView.value.copy(offset).normalize();
     camera.position.copy(pivot).add(offset);
     camera.up.copy(rest.up).applyQuaternion(turnBy);
     camera.lookAt(pivot);

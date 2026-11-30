@@ -1,6 +1,7 @@
 export type Palette = {
   name: string;
   weight: number;
+  finish?: 'iridescent';
   background: string;
   /** Top faces, high in the frame. */
   top: string;
@@ -123,7 +124,8 @@ export const PALETTES: Palette[] = [
     name: 'Midnight',
     // Not rolled by weight: see MIDNIGHT_SHARE.
     weight: 0,
-    background: '#100f24',
+    finish: 'iridescent',
+    background: '#08080d',
     top: '#ffe6ad',
     topMid: '#f0a975',
     topLow: '#a9f4eb',
@@ -168,9 +170,9 @@ function pick<T extends { weight: number }>(items: T[], rnd: () => number): T {
 // Midnight takes this part from the end of each other palette's range, so a seed
 // that does not turn Midnight keeps the palette it had before.
 const MIDNIGHT_SHARE = 0.1;
+const midnight = PALETTES.find((p) => p.name === 'Midnight')!;
 
 function pickPalette(rnd: () => number): Palette {
-  const midnight = PALETTES.find((p) => p.name === 'Midnight')!;
   const total = PALETTES.reduce((sum, item) => sum + item.weight, 0);
   let roll = rnd() * total;
   for (const item of PALETTES) {
