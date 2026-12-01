@@ -304,8 +304,7 @@ const SOLID_FRAG = `
   uniform vec3 uLow;
   uniform vec3 uShade;
   uniform vec3 uBg;
-  // Which arms this joint has. Where a face looks along another arm, the two
-  // make an inner corner: the tops take a soft shadow.
+  // Continuation of the beam on either side of each axis.
   uniform float uHasNeg[3];
   uniform float uHasPos[3];
   uniform vec3 uCenter;
@@ -377,22 +376,12 @@ const SOLID_FRAG = `
     // have settled by then, or it stops short on that slanted line.
     float dist = clamp((reach - uHalf) / (SEAM - uHalf), 0.0, 1.0);
 
-    float corner;
-    if (facing == 0) corner = n.x < 0.0 ? uHasNeg[0] : uHasPos[0];
-    else if (facing == 1) corner = n.y < 0.0 ? uHasNeg[1] : uHasPos[1];
-    else corner = n.z < 0.0 ? uHasNeg[2] : uHasPos[2];
-    corner *= 1.0 - smoothstep(0.0, 1.0, dist);
-    // A cut end faces along an arm too, but sits far out along it: no glow there.
-    float out_ = facing == 0 ? abs(offset.x) : (facing == 1 ? abs(offset.y) : abs(offset.z));
-    corner *= 1.0 - smoothstep(uHalf + 0.4, uHalf + 1.0, out_);
-
     vec3 pale = mix(uBg, uTopMid, 0.35);
 
     // Tops: one long fall of light, cream above, then peach, then a green cast.
     vec3 top = mix(uTopLow, uTopMid, smoothstep(-0.85, -0.2, h));
     top = mix(top, mix(uTopMid, uTop, 0.6), smoothstep(-0.15, 0.3, h));
     top = mix(top, uTop, smoothstep(0.25, 0.85, h));
-    top = mix(top, uShade, corner * 0.45);
 
     // Faces toward the right: rose at the joint, dissolving toward the ground.
     vec3 warm = mix(uBlush, uWarm, smoothstep(-0.35, 0.7, h));
@@ -487,7 +476,7 @@ const SOLID_FRAG = `
     color += (grit(screen) - 0.5) * 0.012;
 
     // A broad exposure shift across the screen also follows the visible sides in orbit.
-    color *= exp2(0.8 * uPointer.x * clamp(vScreenX * 2.0, -1.0, 1.0));
+    color *= exp2(0.32 * uPointer.x * clamp(vScreenX * 2.0, -1.0, 1.0));
     color = mix(color, uTop, uSnap * 0.8);
     gl_FragColor = vec4(color, 1.0);
   }
