@@ -48,7 +48,6 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, width,
     renderer.setSize(width, height);
     renderer.setClearColor(0x000000, 0);
     renderer.outputColorSpace = SRGBColorSpace;
-    renderer.localClippingEnabled = true;
     host.appendChild(renderer.domElement);
 
     const scale = frameScale(width, height);
@@ -136,7 +135,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, width,
         });
       }
       for (let i = 0; i < hive.groups.length; i++) hive.groups[i].group.position.copy(hive.bases[i]);
-      renderer.localClippingEnabled = amount === 0;
+      renderer.localClippingEnabled = building && !buildRef.current.done;
       renderer.render(hive.scene, hive.camera);
     };
 
@@ -176,7 +175,10 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, width,
       drag = null;
       host.style.cursor = 'grab';
     };
-    const onLeave = () => cursor.set(1e5, 1e5);
+    const onLeave = () => {
+      cursor.set(1e5, 1e5);
+      hive.pointer.set(0, 0);
+    };
     const reveal = () => {
       if (drag || showAt >= 0) return;
       teased = true;

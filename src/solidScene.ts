@@ -269,6 +269,7 @@ function clipPlanes(cx: number, cy: number, corners: Array<[number, number]>): P
 }
 
 const SOLID_VERT = `
+  varying float vScreenX;
   varying vec3 vNormal;
   varying vec3 vWorld;
   #ifdef IRIDESCENT
@@ -285,10 +286,12 @@ const SOLID_VERT = `
     #endif
     #include <clipping_planes_vertex>
     gl_Position = projectionMatrix * mvPosition;
+    vScreenX = gl_Position.x / gl_Position.w;
   }
 `;
 
 const SOLID_FRAG = `
+  varying float vScreenX;
   varying vec3 vNormal;
   varying vec3 vWorld;
   uniform vec3 uOrigin;
@@ -358,7 +361,7 @@ const SOLID_FRAG = `
     #include <clipping_planes_fragment>
     vec3 n = normalize(vNormal);
     vec3 rel = vWorld - uOrigin;
-    float h = clamp(-dot(rel, uDown) / uSpan, -1.0, 1.0);
+    float h = clamp(-dot(rel, uDown) / uSpan + uPointer.y * 0.7, -1.0, 1.0);
     float across = clamp(dot(rel, uRight) / uSpan, -1.0, 1.0);
 
     float topF = smoothstep(0.25, 0.92, abs(n.y));
@@ -389,37 +392,30 @@ const SOLID_FRAG = `
     float out_ = facing == 0 ? abs(offset.x) : (facing == 1 ? abs(offset.y) : abs(offset.z));
     corner *= 1.0 - smoothstep(uHalf + 0.4, uHalf + 1.0, out_);
 
-    float lift = -uPointer.y * 0.35;
-    float side = clamp(h + lift, -1.0, 1.0);
     vec3 pale = mix(uBg, uTopMid, 0.35);
 
     // Tops: one long fall of light, cream above, then peach, then a green cast.
     vec3 top = mix(uTopLow, uTopMid, smoothstep(-0.85, -0.2, h));
     top = mix(top, mix(uTopMid, uTop, 0.6), smoothstep(-0.15, 0.3, h));
     top = mix(top, uTop, smoothstep(0.25, 0.85, h));
-    top = mix(top, vec3(1.0), max(lift, 0.0) * 0.5);
     top = mix(top, uShade, corner * 0.45);
 
     // Faces toward the right: rose at the joint, dissolving toward the ground.
-    vec3 warm = mix(uBlush, uWarm, smoothstep(-0.35, 0.7, side));
+    vec3 warm = mix(uBlush, uWarm, smoothstep(-0.35, 0.7, h));
     warm = mix(warm, pale, smoothstep(-0.1, 1.0, dist) * 0.12);
-    warm = mix(warm, pale, smoothstep(0.15, -0.75, side) * smoothstep(0.0, 0.9, across) * 0.42);
+    warm = mix(warm, pale, smoothstep(0.15, -0.75, h) * smoothstep(0.0, 0.9, across) * 0.42);
     warm = mix(warm, uShade, smoothstep(-0.15, -0.85, across) * 0.75);
-    warm = mix(warm, mix(uLow, pale, 0.3), smoothstep(-0.3, -0.85, side) * 0.7);
+    warm = mix(warm, mix(uLow, pale, 0.3), smoothstep(-0.3, -0.85, h) * 0.7);
 
     // Faces toward the left: the gradient runs the other way, rose into lilac and blue.
     vec3 cool = mix(uWarm, uShade, smoothstep(0.45, -0.45, across));
     cool = mix(mix(pale, uBlush, 0.35), cool, 0.8 + 0.2 * smoothstep(-0.1, 1.0, dist));
     cool = mix(cool, mix(pale, uBlush, 0.35), smoothstep(-0.1, 0.8, across) * 0.36);
-    cool = mix(cool, uCool, smoothstep(0.05, -0.75, across) * smoothstep(0.75, -0.15, side));
-    cool = mix(cool, mix(uLow, pale, (1.0 - dist) * 0.12), smoothstep(-0.15, -0.7, side));
-    cool = mix(cool, uTop, smoothstep(0.5, 1.0, side) * 0.45);
+    cool = mix(cool, uCool, smoothstep(0.05, -0.75, across) * smoothstep(0.75, -0.15, h));
+    cool = mix(cool, mix(uLow, pale, (1.0 - dist) * 0.12), smoothstep(-0.15, -0.7, h));
+    cool = mix(cool, uTop, smoothstep(0.5, 1.0, h) * 0.45);
 
     vec3 color = (top * topF + warm * rightF + cool * leftF) / face;
-
-    vec3 key = normalize(vec3(0.45, -1.35, 0.22) + uRight * uPointer.x * 1.15 + uDown * uPointer.y * 1.15);
-    float nd = dot(n, key);
-    color = mix(color, mix(color, uShade, 0.5), smoothstep(0.25, -0.25, nd) * min(1.0, length(uPointer)));
 
     #ifdef IRIDESCENT
       // Follow the square profile around bends and across the sheared caps.
@@ -470,7 +466,7 @@ const SOLID_FRAG = `
       vec3 artboard = uRight * dot(rel, uRight) + uDown * dot(rel, uDown);
       vec3 point = mix(artboard, rel, uOrbitAmount);
       // Translate the lighting rig under the cursor without shifting the grain.
-      vec3 lightOrigin = point - 24.0 * (uRight * uPointer.x + uDown * uPointer.y);
+      vec3 lightOrigin = point - 24.0 * uDown * uPointer.y;
       color = vec3(0.018, 0.020, 0.030);
       color += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(34.0, 43.0),
         vec3(0.24,0.43,0.84), vec3(0.94,0.62,0.77));
@@ -487,6 +483,8 @@ const SOLID_FRAG = `
     vec2 screen = vec2(dot(vWorld, uRight), dot(vWorld, uDown));
     color += (grit(screen) - 0.5) * 0.012;
 
+    // A broad exposure shift across the screen also follows the visible sides in orbit.
+    color *= exp2(0.8 * uPointer.x * clamp(vScreenX * 2.0, -1.0, 1.0));
     color = mix(color, uTop, uSnap * 0.8);
     gl_FragColor = vec4(color, 1.0);
   }
@@ -1132,7 +1130,6 @@ export function paintHiveStill(
     shared.setSize(width, height, false);
     shared.setClearColor(0x000000, 0);
     shared.outputColorSpace = SRGBColorSpace;
-    shared.localClippingEnabled = true;
     const hive = buildHive(tiles, palette, ART_W, ART_H, round, voidCount);
     shared.render(hive.scene, hive.camera);
     if (token.ok) {
