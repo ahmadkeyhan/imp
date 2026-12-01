@@ -136,7 +136,7 @@ function triOut(bucket: Bucket, ia: number, ib: number, ic: number, out: Vector3
   else bucket.idx.push(ia, ib, ic);
 }
 
-function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[], cap0: boolean, cap1: boolean, endNormal?: Vector3, voidLip = false) {
+function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[], cap0: boolean, cap1: boolean, endNormal?: Vector3, voidLip = false, elbowCut: -1 | 0 | 1 = 0) {
   const rings: number[][] = [];
   for (const frame of frames) {
     const ring: number[] = [];
@@ -146,7 +146,7 @@ function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[],
       const p = frame.p.clone().addScaledVector(frame.n, pt.a).addScaledVector(frame.b, pt.b);
       if (cut && axis) p.addScaledVector(axis, (cut.dot(frame.p) - cut.dot(p)) / cut.dot(axis));
       const normal = frame.n.clone().multiplyScalar(pt.na).addScaledVector(frame.b, pt.nb).normalize();
-      ring.push(addVert(bucket, p, normal, (pt.na === 0 ? pt.a : pt.b) / (BEAM / 2), 0, voidLip ? 2 : 1));
+      ring.push(addVert(bucket, p, normal, (pt.na === 0 ? pt.a : pt.b) / (BEAM / 2), 0, elbowCut ? 3 : voidLip ? 2 : 1));
     }
     rings.push(ring);
   }
@@ -160,10 +160,11 @@ function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[],
     }
   }
   const cap = (frame: SweepFrame, ring: number[], outward: Vector3) => {
-    const center = addVert(bucket, frame.p, outward, 0, 0);
+    const elbowCap = elbowCut !== 0;
+    const center = addVert(bucket, frame.p, outward, 0, 0, elbowCap ? 4 : 1);
     const rim = ring.map((vi, i) => {
       const p = new Vector3().fromArray(bucket.pos, vi * 3);
-      return addVert(bucket, p, outward, prof[i].a / (BEAM / 2), prof[i].b / (BEAM / 2));
+      return addVert(bucket, p, outward, prof[i].a / (BEAM / 2), prof[i].b / (BEAM / 2), elbowCap ? 4 : 1);
     });
     for (let j = 0; j < count; j++) triOut(bucket, center, rim[j], rim[(j + 1) % count], outward);
   };
@@ -173,7 +174,7 @@ function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[],
   if (cap1) cap(last, rings[rings.length - 1], endNormal ?? new Vector3().crossVectors(last.n, last.b).normalize());
 }
 
-function appendElbow(bucket: Bucket, prof: ProfilePoint[], u: Vector3, v: Vector3) {
+function appendElbow(bucket: Bucket, prof: ProfilePoint[], u: Vector3, v: Vector3, cut: -1 | 0 | 1) {
   const binormal = new Vector3().crossVectors(u, v).normalize();
   const center = new Vector3().addScaledVector(u, BEND).addScaledVector(v, BEND);
   const frames: SweepFrame[] = [];
@@ -187,7 +188,7 @@ function appendElbow(bucket: Bucket, prof: ProfilePoint[], u: Vector3, v: Vector
       b: binormal.clone(),
     });
   }
-  appendSweep(bucket, prof, frames, false, false);
+  appendSweep(bucket, prof, frames, cut === -1, cut === 1, undefined, false, cut);
 }
 
 // Two perpendicular arms. Straights and joints of three or more stay a sharp miter.
@@ -209,13 +210,14 @@ function buildElbow(open: boolean[], voidSide: number): BufferGeometry {
     const frame = (reach: number) => ({ p: u.clone().multiplyScalar(reach), n, b });
     const gap = BEND + VOID_OFFSET;
     if (i === voidSide) {
-      appendSweep(bucket, prof, [frame(BEND), frame(gap)], false, true);
+      if (gap > BEND) appendSweep(bucket, prof, [frame(BEND), frame(gap)], false, true);
       appendSweep(bucket, prof, [frame(gap + VOID_LENGTH), frame(REACH)], true, true, CUT_NORMAL[i], true);
     } else {
       appendSweep(bucket, prof, [frame(BEND), frame(REACH)], false, true, CUT_NORMAL[i]);
     }
   }
-  appendElbow(bucket, prof, DIR[arms[0]], DIR[arms[1]]);
+  const cut = VOID_OFFSET !== 0 ? 0 : voidSide === arms[0] ? -1 : voidSide === arms[1] ? 1 : 0;
+  appendElbow(bucket, prof, DIR[arms[0]], DIR[arms[1]], cut);
   return sweepGeometry(bucket);
 }
 
@@ -439,7 +441,13 @@ const SOLID_FRAG = `
                            : jointEdge(offset.xy, arms.xy);
       }
       // The lip belongs to the detached arm. Adjacent rods can share the hub face.
-      if (vBeamSection.z > 1.5) {
+      if (vBeamSection.z > 3.5) {
+        // The inner cap edge continues flush onto the perpendicular arm.
+        edge = 1.0 - max(vBeamSection.x, abs(vBeamSection.y));
+      } else if (vBeamSection.z > 2.5) {
+        float lip = uVoidStart - dot(offset, uVoidDirection);
+        edge = min(edge, max(lip, 0.0) / uHalf);
+      } else if (vBeamSection.z > 1.5) {
         float lip = dot(offset, uVoidDirection) - uVoidStart - ${VOID_LENGTH};
         edge = min(edge, max(lip, 0.0) / uHalf);
       }
