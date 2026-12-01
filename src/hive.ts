@@ -151,10 +151,7 @@ export type Tile = {
   r: number;
   /** Combined side mask, six digits. */
   name: string;
-  /**
-   * SVGs stacked in this cell. A mask with 4, 5, or 6 crossings is split into
-   * pieces that each have at least two crossings and OR back to `name`.
-   */
+  /** Disjoint rod groups in this cell, ordered back to front. */
   layers: string[];
   x: number;
   y: number;
@@ -171,26 +168,76 @@ function maskName(mask: number): string {
   return mask.toString(2).padStart(6, '0');
 }
 
-// A 4, 5, or 6 mask may stay one SVG, or be drawn as a stack. Each piece has
-// at least two crossings, the pieces share no side, and they OR back to `name`.
-// 100000 + 001101 is not a stack: the first piece has a single crossing.
-export function stackLayers(name: string, rnd: () => number): string[] {
-  const sides: number[] = [];
-  for (let side = 0; side < name.length; side++) {
-    if (name[side] === '1') sides.push(side);
-  }
-  if (sides.length < 4 || rnd() < 0.5) return [name];
+// Evaluate crossings in their actual beam network. Layers are ordered back to front.
+function chooseLayers(at: number, cells: Cell[], masks: number[], layers: number[][]): number[] {
+  const mask = masks[at];
+  const sides = cells[at].neighbors.map((_, side) => side).filter(side => bit(mask, side));
+  if (sides.length < 4) return [mask];
 
-  const groups: number[][] = [];
-  const start = sides.length % 2 === 1 ? 3 : 2;
-  groups.push(sides.slice(0, start));
-  for (let i = start; i < sides.length; i += 2) groups.push(sides.slice(i, i + 2));
-
-  return groups.map((group) => {
-    const digits = Array.from({ length: 6 }, () => '0');
-    for (const side of group) digits[side] = '1';
-    return digits.join('');
+  // Remove the central joint and trace where each arm returns. Earlier splits
+  // are respected: arriving on one layer never grants access to its sibling.
+  const returns = sides.map(start => {
+    const reached = new Set<number>();
+    const seen = new Set<number>();
+    const queue = [[cells[at].neighbors[start], (start + 3) % 6]];
+    for (let head = 0; head < queue.length; head++) {
+      const [cell, entry] = queue[head];
+      const layer = layers[cell].find(group => bit(group, entry))!;
+      const key = cell * 64 + layer;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      for (let side = 0; side < 6; side++) {
+        if (!bit(layer, side)) continue;
+        const next = cells[cell].neighbors[side];
+        const opposite = (side + 3) % 6;
+        if (next === at) reached.add(opposite);
+        else queue.push([next, opposite]);
+      }
+    }
+    return reached;
   });
+
+  // A through-line reads more clearly if it continues beyond this cell.
+  const run = sides.map(side => {
+    let length = 0;
+    let cell = cells[at].neighbors[side];
+    while (cell >= 0) {
+      const path = layers[cell].find(group => bit(group, (side + 3) % 6));
+      if (!path || !bit(path, side)) break;
+      length++;
+      cell = cells[cell].neighbors[side];
+    }
+    return length;
+  });
+  // A busier junction needs stronger evidence to sacrifice its shared hub.
+  let best = 4 + 1.5 * (sides.length - 4);
+  let result = [mask];
+  for (let front = (mask - 1) & mask; front; front = (front - 1) & mask) {
+    const back = mask ^ front;
+    const sizes = [countBits(front), countBits(back)];
+    if (sizes.some(size => size < 2 || size > 3)) continue;
+    // Splitting a bridge would turn a single sculpture into disconnected ornaments.
+    if (!sides.some((side, i) => bit(front, side) && [...returns[i]].some(end => bit(back, end)))) continue;
+    let switches = 0;
+    let continuity = 0;
+    let weave = 0;
+    for (const [i, side] of sides.entries()) {
+      const forward = bit(front, side);
+      if (forward !== bit(front, sides[(i + 1) % sides.length])) switches++;
+      if (forward && bit(front, (side + 3) % 6)) continuity += 0.75 + 0.5 * run[i];
+      const neighbor = layers[cells[at].neighbors[side]];
+      if (neighbor.length > 1) {
+        const neighborFront = bit(neighbor[neighbor.length - 1], (side + 3) % 6);
+        weave += neighborFront !== forward ? 0.65 : -0.65;
+      }
+    }
+    const score = switches + continuity + weave;
+    if (score > best) {
+      best = score;
+      result = [back, front];
+    }
+  }
+  return result;
 }
 
 function bit(mask: number, side: number): number {
@@ -452,6 +499,12 @@ export function generateHive(rnd: () => number): Hive {
     for (const at of order) assigned[at] = -1;
   }
 
+  const layers = assigned.map(mask => [mask]);
+  for (const index of order) {
+    layers[index] = chooseLayers(index, cells, assigned, layers);
+    // Preserve the existing seed stream for palette, corners and voids.
+    if (countBits(assigned[index]) >= 4) rnd();
+  }
   const tiles = cells.flatMap((cell, index) => {
     if (!footprint.inside(cell.q, cell.r)) return [];
     const name = maskName(assigned[index]);
@@ -459,7 +512,7 @@ export function generateHive(rnd: () => number): Hive {
       q: cell.q,
       r: cell.r,
       name,
-      layers: stackLayers(name, rnd),
+      layers: layers[index].map(maskName),
       ...slot(cell.q, cell.r),
     }];
   });

@@ -67,10 +67,10 @@ function hexCorners(): Array<[number, number]> {
 }
 
 // Round corner: inner radius is the outer radius minus the beam width.
-const BEAM = 3.3;
+const BEAM = 3.4;
 const VOID_LENGTH = .7;
 const VOID_OFFSET = 0;
-const OUTER = BEAM + 0;
+const OUTER = BEAM + 0.2;
 // The dashed hex board under the beams. 0 hides it.
 const GRID = 0;
 const INNER = OUTER - BEAM;
@@ -272,18 +272,14 @@ const SOLID_VERT = `
   varying float vScreenX;
   varying vec3 vNormal;
   varying vec3 vWorld;
-  #ifdef IRIDESCENT
-    attribute vec3 beamSection;
-    varying vec3 vBeamSection;
-  #endif
+  attribute vec3 beamSection;
+  varying vec3 vBeamSection;
   #include <clipping_planes_pars_vertex>
   void main() {
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
     vNormal = normalize(mat3(modelMatrix) * normal);
     vWorld = (modelMatrix * vec4(position, 1.0)).xyz;
-    #ifdef IRIDESCENT
-      vBeamSection = beamSection;
-    #endif
+    vBeamSection = beamSection;
     #include <clipping_planes_vertex>
     gl_Position = projectionMatrix * mvPosition;
     vScreenX = gl_Position.x / gl_Position.w;
@@ -315,7 +311,6 @@ const SOLID_FRAG = `
   uniform vec3 uCenter;
   uniform float uSnap;
   uniform float uHalf;
-  #ifdef IRIDESCENT
     uniform vec3 uView;
     uniform bool uAssembled;
     uniform vec3 uVoidDirection;
@@ -344,7 +339,6 @@ const SOLID_FRAG = `
       if (arms.y > 0.5) return abs(inset.x);
       return min(abs(inset.x), abs(inset.y));
     }
-  #endif
   #include <clipping_planes_pars_fragment>
 
   const float SEAM = 4.2;
@@ -417,7 +411,6 @@ const SOLID_FRAG = `
 
     vec3 color = (top * topF + warm * rightF + cool * leftF) / face;
 
-    #ifdef IRIDESCENT
       // Follow the square profile around bends and across the sheared caps.
       float edge = 1.0 - max(abs(vBeamSection.x), abs(vBeamSection.y));
       if (vBeamSection.z < 0.5) {
@@ -467,6 +460,7 @@ const SOLID_FRAG = `
       vec3 point = mix(artboard, rel, uOrbitAmount);
       // Translate the lighting rig under the cursor without shifting the grain.
       vec3 lightOrigin = point - 24.0 * uDown * uPointer.y;
+    #ifdef IRIDESCENT
       color = vec3(0.018, 0.020, 0.030);
       color += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(34.0, 43.0),
         vec3(0.24,0.43,0.84), vec3(0.94,0.62,0.77));
@@ -478,6 +472,15 @@ const SOLID_FRAG = `
         vec3(0.24,0.24,0.65), vec3(0.67,0.23,0.78));
       // Filter the complete lighting sum where the bevel is narrower than a pixel.
       color = mix(vec3(0.085,0.085,0.105), color, smoothstep(0.3 * width, 1.25 * width, edge));
+    #else
+      // Apply the studio reflection only across the rolled edge of the pastel finish.
+      vec3 rim = pow(max(color, vec3(0.0)), vec3(1.38)) * 0.80;
+      rim += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(43.0, 58.0),
+        mix(color, uTop, 0.28) * 0.38, mix(color, uTop, 0.48) * 0.48);
+      rim += panel(lightOrigin, ray, vec3(0.77,0.55,-0.21), vec2(20.0, 44.0),
+        color * 0.32, mix(color, uTop, 0.38) * 0.48);
+      float coverage = clamp(0.5 + edge / width, 0.0, 1.0);
+      color = mix(color, rim, bevel * coverage);
     #endif
 
     vec2 screen = vec2(dot(vWorld, uRight), dot(vWorld, uDown));
@@ -665,14 +668,12 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const corners = hexCorners();
   const jointGeo = new BoxGeometry(BEAM, BEAM, BEAM);
   const rodGeo = new BoxGeometry(EXT - BEAM / 2, BEAM, BEAM);
-  if (palette.finish) {
-    for (const geo of [jointGeo, rodGeo]) {
-      const section = new Float32BufferAttribute(geo.attributes.position.count * 3, 3);
-      if (geo === jointGeo) {
-        for (let i = 0; i < section.count; i++) section.setZ(i, -1);
-      }
-      geo.setAttribute('beamSection', section);
+  for (const geo of [jointGeo, rodGeo]) {
+    const section = new Float32BufferAttribute(geo.attributes.position.count * 3, 3);
+    if (geo === jointGeo) {
+      for (let i = 0; i < section.count; i++) section.setZ(i, -1);
     }
+    geo.setAttribute('beamSection', section);
   }
   const elbows = new Map<string, BufferGeometry>();
   const materials: ShaderMaterial[] = [];
@@ -684,7 +685,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   // step is 12 units along one world axis. The flat position differs from this
   // only along VIEW, until a loop closes: that last beam cannot meet.
   const walk = walkJoints(tiles, measure.order);
-  const parts: Array<{ group: Group; lift: Vector3; rods: Rod[]; elbow: Mesh | null; hub: Mesh | null; index: number }> = [];
+  const parts: Array<{ group: Group; lift: Vector3; rods: Rod[]; elbow: Mesh | null; hub: Mesh | null; index: number; mask: string }> = [];
   const cutRods = new Map<string, BufferGeometry>();
   const seat = pickCharacter(tiles);
   const voidSides = new Map<number, number>();
@@ -719,101 +720,105 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     if (tile.name === '000000') continue;
     const cx = tile.x + TILE_W / 2;
     const cy = tile.y + TILE_H / 2;
-    const open = [...tile.name].map((digit) => digit === '1');
-    const voidSide = voidSides.get(index) ?? -1;
-    const roundedArms = round && elbowArms(open);
-    const material = new ShaderMaterial({
-      uniforms: {
-        uOrigin: { value: origin },
-        uRight: { value: RIGHT },
-        uDown: { value: DOWN },
-        uSpan: { value: 20 },
-        uHalf: { value: BEAM / 2 },
-        uVoidDirection: { value: DIR[voidSide] ?? new Vector3() },
-        uVoidStart: { value: (roundedArms ? BEND : BEAM / 2) + VOID_OFFSET },
-        uTopMid: { value: srgb(palette.topMid) },
-        uTopLow: { value: srgb(palette.topLow) },
-        uBlush: { value: srgb(palette.blush) },
-        uHasNeg: { value: [0, 1, 2].map((side) => (tile.name[side] === '1' ? 1 : 0)) },
-        uHasPos: { value: [3, 4, 5].map((side) => (tile.name[side] === '1' ? 1 : 0)) },
-        uPointer: { value: pointer },
-        uTop: { value: srgb(palette.top) },
-        uWarm: { value: srgb(palette.right) },
-        uCool: { value: srgb(palette.left) },
-        uLow: { value: srgb(palette.low) },
-        uShade: { value: srgb(palette.shade) },
-        uBg: { value: srgb(palette.background) },
-        uCenter: { value: new Vector3() },
-        ...shared,
-      },
-      vertexShader: SOLID_VERT,
-      fragmentShader: SOLID_FRAG,
-      defines: beamDefines,
-      clipping: true,
-      clippingPlanes: clipPlanes(cx, cy, corners),
-      // The camera's flipped frustum reverses winding. BackSide keeps the
-      // outward faces, the ones the orthographic view actually sees.
-      side: BackSide,
-    });
-    materials.push(material);
-    const planes = material.clippingPlanes as Plane[];
-    // Same uniforms, its own clipping.
-    const cutAt = (sides: number[]): ShaderMaterial => {
-      const cut = new ShaderMaterial({
-        uniforms: material.uniforms,
+    const selectedVoid = voidSides.get(index) ?? -1;
+    for (const [layer, mask] of tile.layers.entries()) {
+      const open = [...mask].map((digit) => digit === '1');
+      const voidSide = open[selectedVoid] ? selectedVoid : -1;
+      const roundedArms = round && elbowArms(open);
+      const material = new ShaderMaterial({
+        uniforms: {
+          uOrigin: { value: origin },
+          uRight: { value: RIGHT },
+          uDown: { value: DOWN },
+          uSpan: { value: 20 },
+          uHalf: { value: BEAM / 2 },
+          uVoidDirection: { value: DIR[voidSide] ?? new Vector3() },
+          uVoidStart: { value: (roundedArms ? BEND : BEAM / 2) + VOID_OFFSET },
+          uTopMid: { value: srgb(palette.topMid) },
+          uTopLow: { value: srgb(palette.topLow) },
+          uBlush: { value: srgb(palette.blush) },
+          uHasNeg: { value: [0, 1, 2].map((side) => (open[side] ? 1 : 0)) },
+          uHasPos: { value: [3, 4, 5].map((side) => (open[side] ? 1 : 0)) },
+          uPointer: { value: pointer },
+          uTop: { value: srgb(palette.top) },
+          uWarm: { value: srgb(palette.right) },
+          uCool: { value: srgb(palette.left) },
+          uLow: { value: srgb(palette.low) },
+          uShade: { value: srgb(palette.shade) },
+          uBg: { value: srgb(palette.background) },
+          uCenter: { value: new Vector3() },
+          ...shared,
+        },
         vertexShader: SOLID_VERT,
         fragmentShader: SOLID_FRAG,
         defines: beamDefines,
         clipping: true,
-        clippingPlanes: sides.map((side) => planes[EDGE_DIGIT.indexOf(side)]),
+        clippingPlanes: clipPlanes(cx, cy, corners),
+        // The camera's flipped frustum reverses winding. BackSide keeps the
+        // outward faces, the ones the orthographic view actually sees.
         side: BackSide,
       });
-      cuts.push(cut);
-      return cut;
-    };
-    const group = new Group();
-    group.position.copy(screenToWorld(cx, cy));
-    material.uniforms.uCenter.value = group.position;
-    const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index };
-    if (roundedArms) {
-      const mask = open.map((bit) => (bit ? '1' : '0')).join('');
-      const key = `${mask}:${voidSide}`;
-      let elbow = elbows.get(key);
-      if (!elbow) {
-        elbow = buildElbow(open, voidSide);
-        elbows.set(key, elbow);
-      }
-      part.elbow = new Mesh(elbow, cutAt(roundedArms));
-      group.add(part.elbow);
-    } else {
-      part.hub = new Mesh(jointGeo, cutAt([]));
-      group.add(part.hub);
-      for (let side = 0; side < 6; side++) {
-        if (!open[side]) continue;
-        const rod = new Mesh(rodGeo, cutAt([side]));
-        placeRod(rod, RODS[side].axis, RODS[side].sign);
-        group.add(rod);
-        const { axis, sign } = RODS[side];
-        const entry: Rod = { mesh: rod, axis, sign, side };
-        if (side === voidSide) {
-          entry.beyondVoid = new Mesh(rodGeo, rod.material);
-          placeRod(entry.beyondVoid, axis, sign);
-          group.add(entry.beyondVoid);
+      materials.push(material);
+      const planes = material.clippingPlanes as Plane[];
+      // Same uniforms, its own clipping.
+      const cutAt = (sides: number[]): ShaderMaterial => {
+        const cut = new ShaderMaterial({
+          uniforms: material.uniforms,
+          vertexShader: SOLID_VERT,
+          fragmentShader: SOLID_FRAG,
+          defines: beamDefines,
+          clipping: true,
+          clippingPlanes: sides.map((side) => planes[EDGE_DIGIT.indexOf(side)]),
+          side: BackSide,
+        });
+        cuts.push(cut);
+        return cut;
+      };
+      const group = new Group();
+      // Separate the crossing along the projection axis, keeping its silhouette registered.
+      const separation = (layer - (tile.layers.length - 1) / 2) * BEAM * 2;
+      group.position.copy(screenToWorld(cx, cy)).addScaledVector(VIEW, separation);
+      material.uniforms.uCenter.value = group.position;
+      const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index, mask };
+      if (roundedArms) {
+        const key = `${mask}:${voidSide}`;
+        let elbow = elbows.get(key);
+        if (!elbow) {
+          elbow = buildElbow(open, voidSide);
+          elbows.set(key, elbow);
         }
-        part.rods.push(entry);
+        part.elbow = new Mesh(elbow, cutAt(roundedArms));
+        group.add(part.elbow);
+      } else {
+        part.hub = new Mesh(jointGeo, cutAt([]));
+        group.add(part.hub);
+        for (let side = 0; side < 6; side++) {
+          if (!open[side]) continue;
+          const rod = new Mesh(rodGeo, cutAt([side]));
+          placeRod(rod, RODS[side].axis, RODS[side].sign);
+          group.add(rod);
+          const { axis, sign } = RODS[side];
+          const entry: Rod = { mesh: rod, axis, sign, side };
+          if (side === voidSide) {
+            entry.beyondVoid = new Mesh(rodGeo, rod.material);
+            placeRod(entry.beyondVoid, axis, sign);
+            group.add(entry.beyondVoid);
+          }
+          part.rods.push(entry);
+        }
       }
+      part.lift.copy(walk.lift[index]);
+      parts.push(part);
+      scene.add(group);
+      groups.push({ group });
     }
-    part.lift.copy(walk.lift[index]);
-    parts.push(part);
-    scene.add(group);
-    groups.push({ group });
   }
 
   const figure = seat && makeHiveFigure(seat.name, seat.mirrored, seat.rotation);
   if (seat && figure) {
     figure.group.position.copy(DIR[seat.arm]).multiplyScalar(2.5).addScaledVector(DIR[seat.normal], BEAM / 2);
     if (seat.name === 'Gazer') figure.group.position.addScaledVector(DIR[seat.flank], BEAM / 2);
-    const part = parts.find(({ index }) => index === seat.index)!;
+    const part = parts.find(({ index, mask }) => index === seat.index && mask[seat.arm] === '1')!;
     part.group.add(figure.group);
   }
   let figureBuilt = true;
