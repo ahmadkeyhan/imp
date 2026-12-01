@@ -1,7 +1,7 @@
 import { hashHiveLayout, NEIGHBORS, type Tile } from './hive.ts';
 
 const SIDE_TURN = 2 * Math.PI / 3;
-const WANDERER_ABSENCE_PERCENT = 83;
+const CHARACTER_SHARE = 0.08;
 // Beam digits also identify the outward face normals. Each cast shadow
 // follows the selected arm away from the joint.
 const POSES = [
@@ -16,7 +16,6 @@ const POSES = [
 function pickWanderer(tiles: Tile[]) {
   // Hash the layout so the trait is consistent in the live view and stills.
   let hash = hashHiveLayout(tiles);
-  if (hash % 100 < WANDERER_ABSENCE_PERCENT) return;
 
   const byCell = new Map(tiles.map((tile) => [`${tile.q},${tile.r}`, tile]));
   const seats = tiles.flatMap(({ q, r, name }, index) => POSES.flatMap((pose) => {
@@ -32,9 +31,8 @@ function pickWanderer(tiles: Tile[]) {
   return seats[hash % seats.length];
 }
 
-function pickGazer(tiles: Tile[]) {
-  const hash = Math.imul(hashHiveLayout(tiles) ^ 0x9e3779b9, 2654435761) >>> 0;
-  if (hash / 0x100000000 >= 0.12) return;
+function pickGazer(tiles: Tile[], hash: number) {
+
 
   const byCell = new Map(tiles.map((tile, index) => [`${tile.q},${tile.r}`, index]));
   const seats = tiles.flatMap(({ q, r, name }, index) => POSES.slice(0, 2).flatMap((pose) => {
@@ -52,8 +50,13 @@ function pickGazer(tiles: Tile[]) {
 }
 
 export function pickCharacter(tiles: Tile[]) {
-  const gazer = pickGazer(tiles);
-  if (gazer) return { ...gazer, name: 'Gazer' as const };
+  const hash = Math.imul(hashHiveLayout(tiles) ^ 0x9e3779b9, 2654435761) >>> 0;
+  const roll = hash / 0x100000000;
+  if (roll >= 2 * CHARACTER_SHARE) return;
+  if (roll < CHARACTER_SHARE) {
+    const gazer = pickGazer(tiles, hash);
+    return gazer ? { ...gazer, name: 'Gazer' as const } : undefined;
+  }
   const wanderer = pickWanderer(tiles);
   return wanderer ? { ...wanderer, name: 'Wanderer' as const } : undefined;
 }
