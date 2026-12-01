@@ -369,14 +369,17 @@ export function generateHive(rnd: () => number): Hive {
     const [mq, mr] = mirrorCell(cell.q, cell.r, mirror);
     return lookup.get(`${mq},${mr}`) ?? -1;
   });
+  // Spanning a ten-cell triangle as one cycle forces the same few outlines.
+  // Favor single cycles on the larger boards, where the path can actually vary.
+  let singleLoop = mirror < 0 && footprint.name !== 'Triangle' && densityChoice.name === 'Loop';
+  const priority = singleLoop ? cells.map(() => rnd()) : cells.map((_, index) => index);
   const order = cells
     .map((_, index) => index)
     .filter((index) => assigned[index] < 0)
     .sort((a, b) => {
       const span = (outer: number) => 1 << (6 - countBits(outer));
-      return span(cells[a].outer) - span(cells[b].outer) || a - b;
+      return span(cells[a].outer) - span(cells[b].outer) || priority[a] - priority[b];
     });
-  let singleLoop = sparse && densityChoice.name === 'Loop';
   const wantImpossible = rnd() < IMPOSSIBLE;
 
   const legal = (index: number): number[] => {
