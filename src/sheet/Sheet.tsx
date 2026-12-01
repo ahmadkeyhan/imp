@@ -23,6 +23,7 @@ type Entry = {
 const SIZES = [48, 96, 192];
 const THUMB = 220;
 const METRICS: Array<keyof SheetMetrics> = [
+  'Rarity',
   'Topology',
   'Footprint',
   'Symmetry',
@@ -225,6 +226,7 @@ export default function Sheet() {
             <Thumb entry={entry} />
             <span className="caption">
               <strong>{entry.metrics.Topology}</strong>
+              <span>{entry.metrics.Rarity}</span>
               {entry.metrics.Symmetry !== 'None' && <strong>{entry.metrics.Symmetry}</strong>}
               {entry.match !== null && <em>match {entry.match}</em>}
               <span>

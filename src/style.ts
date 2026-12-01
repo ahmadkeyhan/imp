@@ -169,7 +169,7 @@ function pick<T extends { weight: number }>(items: T[], rnd: () => number): T {
 
 // Midnight takes this part from the end of each other palette's range, so a seed
 // that does not turn Midnight keeps the palette it had before.
-const MIDNIGHT_SHARE = 0.1;
+const MIDNIGHT_SHARE = 0.08;
 const midnight = PALETTES.find((p) => p.name === 'Midnight')!;
 
 function pickPalette(rnd: () => number): Palette {
@@ -187,5 +187,5 @@ export function pickStyle(rnd: () => number): Style {
   const palette = pickPalette(rnd);
   const corners = pick(CORNERS, rnd).name;
   const roll = rnd();
-  return { palette, corners, void: roll < 0.2 ? 1 : roll < 0.3 ? 2 : 0 };
+  return { palette, corners, void: roll < 0.2 ? 1 : roll < 0.26 ? 2 : 0 };
 }

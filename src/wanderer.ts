@@ -1,7 +1,7 @@
 import { hashHiveLayout, NEIGHBORS, type Tile } from './hive.ts';
 
 const SIDE_TURN = 2 * Math.PI / 3;
-const WANDERER_ABSENCE_PERCENT = 70;
+const WANDERER_ABSENCE_PERCENT = 83;
 // Beam digits also identify the outward face normals. Each cast shadow
 // follows the selected arm away from the joint.
 const POSES = [
@@ -34,7 +34,7 @@ function pickWanderer(tiles: Tile[]) {
 
 function pickGazer(tiles: Tile[]) {
   const hash = Math.imul(hashHiveLayout(tiles) ^ 0x9e3779b9, 2654435761) >>> 0;
-  if (hash / 0x100000000 >= 0.2) return;
+  if (hash / 0x100000000 >= 0.12) return;
 
   const byCell = new Map(tiles.map((tile, index) => [`${tile.q},${tile.r}`, index]));
   const seats = tiles.flatMap(({ q, r, name }, index) => POSES.slice(0, 2).flatMap((pose) => {

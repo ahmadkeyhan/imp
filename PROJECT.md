@@ -37,9 +37,9 @@ Generation is randomized backtracking in `generateHive` (`src/hive.ts`):
 
 Style is rolled after the structure, from the same RNG (`pickStyle`):
 
-- Palette, about: Peach 35, Rose 21, Mist 18, Sand 14, Midnight 12 (percent). Midnight takes the end of each other range, so other seeds keep the palette they had.
+- Palette: Midnight 8%, and Peach, Rose, Mist, Citron and Iris 18.4% each.
 - Corners: Sharp 75, Round 25.
-- Void: zero gaps (75%), one (15%), or two (10%). Placement varies by layout. Each gap spans the 3.4 × 3.4 rod cross-section, is 1 world unit long, and starts 0.5 units beyond the face of a sharp joint or the tangent of a round elbow.
+- Void: zero gaps (74%), one (20%), or two (6%). Placement varies by layout. Each gap spans the 3.4 × 3.4 rod cross-section, is 1 world unit long, and starts 0.5 units beyond the face of a sharp joint or the tangent of a round elbow.
 
 ## How it is drawn
 
@@ -91,7 +91,7 @@ The dashed hex grid is off (`GRID = 0`). The live view draws the piece in; still
 
 `src/seed.ts` copies that file's seed parsing and sfc32. The contact sheet needs many generators on one page. The bootloader only makes one. Keep the two in sync. A short `?s=` is stripped to hex, sliced to 64 chars, and padded with `0`.
 
-The bootloader publishes Footprint, Topology, Symmetry, Density, Palette, Corners, Void, and Character. Character is Gazer, Wanderer, or None. Gazer gets first choice of a clear top edge on a 20% placement roll. When Gazer has no placement, Wanderer gets its usual 30% roll. Both character sprites include their full cast shadows. The contact sheet also shows Cells, Loops, and Paradoxes as filterable diagnostics.
+The bootloader publishes Footprint, Topology, Symmetry, Density, Palette, Corners, Void, Character, and Rarity. Character is Gazer, Wanderer, or None. Gazer gets first choice of a clear top edge on a 12% placement roll. When Gazer has no placement, Wanderer gets a 17% placement roll. Legendary requires a character paired with Midnight or with both Round corners and Sparse density. Both character sprites include their full cast shadows. The contact sheet also shows Cells, Loops, and Paradoxes as filterable diagnostics.
 
 The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch, paints thumbnails through one shared `WebGLRenderer` (`paintHiveStill`), and can filter by trait. One context per hive would exhaust the browser.
 
