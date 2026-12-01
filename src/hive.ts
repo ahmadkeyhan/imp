@@ -66,7 +66,8 @@ const FOOTPRINTS: Footprint[] = [
 // as one loop, a figure-8, or a chain. Dense frames tend to be lattices.
 const DENSITIES = [
   { name: 'Sparse', weight: 30, bias: 0.3 },
-  { name: 'Medium', weight: 45, bias: 0 },
+  { name: 'Loop', weight: 20, bias: 0 },
+  { name: 'Medium', weight: 25, bias: 0 },
   { name: 'Dense', weight: 25, bias: -0.2 },
 ];
 
@@ -362,7 +363,7 @@ export function generateHive(rnd: () => number): Hive {
   // A mirrored half, or the thin ring, that also leans empty has only a
   // handful of answers.
   const sparse = mirror < 0 && footprint.name !== 'Ring';
-  const densityBias = pickWeighted(sparse ? DENSITIES : DENSITIES.filter((item) => item.name !== 'Sparse'), rnd).bias;
+  const densityChoice = pickWeighted(sparse ? DENSITIES : DENSITIES.filter((item) => item.name !== 'Sparse'), rnd);
   const partner = cells.map((cell) => {
     if (mirror < 0) return -1;
     const [mq, mr] = mirrorCell(cell.q, cell.r, mirror);
@@ -375,7 +376,7 @@ export function generateHive(rnd: () => number): Hive {
       const span = (outer: number) => 1 << (6 - countBits(outer));
       return span(cells[a].outer) - span(cells[b].outer) || a - b;
     });
-  let stubs = 0;
+  let singleLoop = sparse && densityChoice.name === 'Loop';
   const wantImpossible = rnd() < IMPOSSIBLE;
 
   const legal = (index: number): number[] => {
@@ -383,8 +384,8 @@ export function generateHive(rnd: () => number): Hive {
     const options: number[] = [];
     for (let mask = 0; mask < 64; mask++) {
       if (mask & cell.outer) continue;
-      if (countBits(mask) === 1) continue;
-      // if (countBits(mask) === 1 && (stubs >= 2 || rnd() < 0.8)) continue;
+      const degree = countBits(mask);
+      if (degree === 1 || (singleLoop && degree > 2)) continue;
       let fits = true;
       for (let side = 0; side < 6; side++) {
         const neighbor = cell.neighbors[side];
@@ -409,7 +410,7 @@ export function generateHive(rnd: () => number): Hive {
       return formed && spans(cells, assigned, footprint.inside) && isPossible(cells, assigned) !== wantImpossible;
     }
     const at = order[step];
-    let options = tilt(legal(at), densityBias, rnd);
+    let options = tilt(legal(at), densityChoice.bias, rnd);
     if (mirror >= 0) {
       const twin = partner[at];
       if (twin === at) {
@@ -420,11 +421,8 @@ export function generateHive(rnd: () => number): Hive {
       }
     }
     for (const mask of options) {
-      const stub = countBits(mask) === 1;
       assigned[at] = mask;
-      if (stub) stubs++;
       if (!piecesSplit(cells, assigned) && search(step + 1)) return true;
-      if (stub) stubs--;
       assigned[at] = -1;
     }
     return false;
@@ -442,10 +440,13 @@ export function generateHive(rnd: () => number): Hive {
       }),
     );
   for (let attempt = 0; ; attempt++) {
-    if (!search(0)) throw new Error('hive: no structure matched the edge rules');
+    if (!search(0)) {
+      if (!singleLoop) throw new Error('hive: no structure matched the edge rules');
+      singleLoop = false;
+      continue;
+    }
     if (mirror >= 0 || attempt >= 4 || !mirrored()) break;
     for (const at of order) assigned[at] = -1;
-    stubs = 0;
   }
 
   const tiles = cells.flatMap((cell, index) => {

@@ -604,16 +604,35 @@ function walkJoints(tiles: Tile[], order: number[]) {
     }
   }
   const along = tiles.map((_, i) => (real[i] ? (real[i] as Vector3).clone().sub(flat[i]).dot(VIEW) : 0));
+  // An orbit separates the halves of a false joint in proportion to their
+  // depth mismatch. Pull along the rod so the opening reads as a gap.
+  const tease = new Vector2(0.8, -0.38);
+  let best = 0;
+  for (let i = 0; i < tiles.length; i++) {
+    for (let side = 0; side < 6; side++) {
+      const j = neighbor(i, side);
+      if (j <= i) continue;
+      const arm = DIR[side];
+      const gap = along[j] - along[i] - 2 * REACH * arm.dot(VIEW);
+      const branches = (tiles[i].name + tiles[j].name).split('1').length - 1;
+      const score = Math.abs(gap) / branches;
+      if (score <= best + 0.00001) continue;
+      best = score;
+      tease.set(-arm.dot(RIGHT), arm.dot(DOWN)).normalize().multiplyScalar(Math.sign(gap) * 0.89);
+    }
+  }
   const used = along.filter((_, i) => real[i]);
   const mean = used.reduce((sum, v) => sum + v, 0) / Math.max(1, used.length);
   return {
     depth,
+    tease,
     neighbor,
     lift: tiles.map((_, i) => VIEW.clone().multiplyScalar(real[i] ? along[i] - mean : 0)),
   };
 }
 
 export type SolidHive = {
+  tease: Vector2;
   scene: Scene;
   camera: ReturnType<typeof makeSolidCamera>;
   pointer: Vector2;
@@ -1051,6 +1070,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     assemble,
     buildTime,
     scene,
+    tease: walk.tease,
     camera,
     pointer,
     groups,

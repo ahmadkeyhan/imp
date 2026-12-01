@@ -90,8 +90,8 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, width,
         const hold = teasing ? 0.15 : 1.8;
         const remaining = 2.6 + hold - u;
         const turn = ease(u / 1.4) * (1 - ease((u - 1.4 - hold) / 1.2)) * showSize;
-        yaw = 0.8 * turn;
-        pitch = -0.38 * turn;
+        yaw = (teasing ? hive.tease.x : 0.8) * turn;
+        pitch = (teasing ? hive.tease.y : -0.38) * turn;
         if (teasing && Math.hypot(yaw, pitch) <= REST_ANGLE) yaw = pitch = 0;
         if (remaining <= 0) {
           showAt = -1;
