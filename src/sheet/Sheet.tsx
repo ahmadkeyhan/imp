@@ -8,7 +8,7 @@ import { paintHiveStill } from '../solidScene.ts';
 import { pickStyle } from '../style.ts';
 import type { Style } from '../style.ts';
 
-type SheetMetrics = Features & { Cells: number; Loops: number; Paradoxes: number };
+type SheetMetrics = Features & { Topology: string; Cells: number; Loops: number; Paradoxes: number };
 
 type Entry = {
   hash: string;
@@ -31,6 +31,7 @@ const METRICS: Array<keyof SheetMetrics> = [
   'Palette',
   'Corners',
   'Void',
+  'Weaves',
   'Character',
   'Paradoxes',
   'Loops',
@@ -55,6 +56,7 @@ function makeBatch(count: number): Entry[] {
     const measure = measureHive(hive.tiles);
     const metrics = {
       ...hiveFeatures(hive, art, measure),
+      Topology: measure.topology,
       Cells: measure.cells,
       Loops: measure.loops,
       Paradoxes: measure.paradoxes,

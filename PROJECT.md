@@ -28,7 +28,7 @@ Those six sides are three world axes. Sides 0 and 3 step x, 1 and 4 step y, 2 an
 Generation is randomized backtracking in `generateHive` (`src/hive.ts`):
 
 - Footprint, weighted: Hive 35, Ring 30, Twin 20, Triangle 15. Core (inner 7 cells) is commented out. It collapsed to one triangle.
-- The search rolls a density bias (Medium 45, Sparse 30, Dense 25). Sparse bias is skipped on a mirror and on a Ring. The published Density trait counts rods against the 42 possible connections across the full hive. Below one third is Sparse, one third to below two thirds is Medium, and two thirds or more is Dense.
+- The search rolls a density bias (Sparse 46, Dense 26, Medium 16, Loop 12). Sparse bias is skipped on a mirror and on a Ring. The published Density trait counts rods against the 42 possible connections across the full hive. Up to 15 rods is Sparse, 16 to 27 is Medium, and 28 or more is Dense.
 - Symmetry is rare (`SYMMETRIC = 0.08`) and only across an axis the footprint already has. Accidental mirrors are thrown out and the search starts over, up to 4 times.
 - One road network. A single-crossing stub is rejected (`countBits === 1` is skipped). Empty hives are rejected. Occupied cells must touch every side of the footprint, so the same loop cannot slide to a second place.
 - A 4-, 5-, or 6-crossing cell may be drawn as stacked layers (`stackLayers`). The solid view ignores layers and uses `name`.
@@ -37,7 +37,7 @@ Generation is randomized backtracking in `generateHive` (`src/hive.ts`):
 
 Style is rolled after the structure, from the same RNG (`pickStyle`):
 
-- Palette: Midnight 8%, and Peach, Rose, Mist, Citron and Iris 18.4% each.
+- Palette: Midnight 10%, and Peach, Rose, Mist, Citron and Iris 18% each.
 - Corners: Sharp 75, Round 25.
 - Void: zero gaps (74%), one (20%), or two (6%). Placement varies by layout. Each gap spans the 3.4 × 3.4 rod cross-section, is 1 world unit long, and starts 0.5 units beyond the face of a sharp joint or the tangent of a round elbow.
 
@@ -91,7 +91,7 @@ The dashed hex grid is off (`GRID = 0`). The live view draws the piece in; still
 
 `src/seed.ts` copies that file's seed parsing and sfc32. The contact sheet needs many generators on one page. The bootloader only makes one. Keep the two in sync. A short `?s=` is stripped to hex, sliced to 64 chars, and padded with `0`.
 
-The bootloader publishes Footprint, Topology, Symmetry, Density, Palette, Corners, Void, Character, and Rarity. Character is Gazer, Wanderer, or None. Gazer gets first choice of a clear top edge on a 12% placement roll. When Gazer has no placement, Wanderer gets a 17% placement roll. Legendary requires a character paired with Midnight or with both Round corners and Sparse density. Both character sprites include their full cast shadows. The contact sheet also shows Cells, Loops, and Paradoxes as filterable diagnostics.
+The bootloader publishes Footprint, Symmetry, Density, Palette, Corners, Void, Character, Weaves, and Rarity. Weaves counts cells rendered as separate rod layers. Each weave adds one rarity point up to four points. Character is Gazer, Wanderer, or None. Gazer gets first choice of a clear top edge on a 12% placement roll. When Gazer has no placement, Wanderer gets a 17% placement roll. Legendary requires a character paired with Midnight, or with Round corners, Dense density, and at least three layered crossings. Round corners add two rarity points. Density adds two points for Dense and zero for Medium or Sparse. Both character sprites include their full cast shadows. The contact sheet also shows Topology, Cells, Loops, and Paradoxes as filterable diagnostics.
 
 The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch, paints thumbnails through one shared `WebGLRenderer` (`paintHiveStill`), and can filter by trait. One context per hive would exhaust the browser.
 

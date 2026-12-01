@@ -65,10 +65,10 @@ const FOOTPRINTS: Footprint[] = [
 // How hard the search leans toward empty cells. Sparse frames tend to come out
 // as one loop, a figure-8, or a chain. Dense frames tend to be lattices.
 const DENSITIES = [
-  { name: 'Sparse', weight: 30, bias: 0.3 },
-  { name: 'Loop', weight: 20, bias: 0 },
-  { name: 'Medium', weight: 25, bias: 0 },
-  { name: 'Dense', weight: 25, bias: -0.2 },
+  { name: 'Sparse', weight: 46, bias: 0.34 },
+  { name: 'Loop', weight: 12, bias: 0 },
+  { name: 'Medium', weight: 16, bias: 0 },
+  { name: 'Dense', weight: 26, bias: -0.2 },
 ];
 
 // Share of seeds built as a mirror image of themselves across one hex axis.
@@ -419,7 +419,9 @@ export function generateHive(rnd: () => number): Hive {
   // Spanning a ten-cell triangle as one cycle forces the same few outlines.
   // Favor single cycles on the larger boards, where the path can actually vary.
   let singleLoop = mirror < 0 && footprint.name !== 'Triangle' && densityChoice.name === 'Loop';
-  const priority = singleLoop ? cells.map(() => rnd()) : cells.map((_, index) => index);
+  // Vary where sparse searches begin when multiple cells are equally constrained.
+  const varyOrder = singleLoop || densityChoice.name === 'Sparse';
+  const priority = cells.map((_, index) => varyOrder ? rnd() : index);
   const order = cells
     .map((_, index) => index)
     .filter((index) => assigned[index] < 0)
@@ -519,7 +521,7 @@ export function generateHive(rnd: () => number): Hive {
   // Each rod opens an edge from both ends. Measure against the full board.
   const rods = assigned.reduce((total, mask) => total + countBits(mask), 0) / 2;
   const fill = rods / HIVE_EDGES;
-  const density = fill < 1 / 3 ? 'Sparse' : fill < 2 / 3 ? 'Medium' : 'Dense';
+  const density = rods < 16 ? 'Sparse' : fill < 2 / 3 ? 'Medium' : 'Dense';
   return { footprint: footprint.name, density, tiles };
 }
 
