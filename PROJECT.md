@@ -39,7 +39,7 @@ Style is rolled after the structure, from the same RNG (`pickStyle`):
 
 - Palette: Midnight 10%, and Peach, Rose, Mist, Citron and Iris 18% each.
 - Corners: Sharp 75, Round 25.
-- Void: zero patterned rods (74%), one (20%), or two (6%). Each patterned rod alternates six full-cross-section gaps and six solid sections across the 8.6-unit span between joint faces. Each section is 8.6 / 12 world units wide.
+- Void: zero patterned rods (74%), one (20%), or two (6%). Each patterned rod alternates seven full-cross-section gaps and six solid sections across the 8.6-unit span between joint faces. Each section is 8.6 / 13 world units wide.
 
 ## How it is drawn
 
