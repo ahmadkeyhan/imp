@@ -2,6 +2,8 @@ export type Palette = {
   name: string;
   weight: number;
   finish?: 'iridescent';
+  /** Physical face for each color treatment, indexed as top, right, left. */
+  faceOrder?: readonly [number, number, number];
   background: string;
   /** Top faces, high in the frame. */
   top: string;
@@ -171,6 +173,14 @@ function pick<T extends { weight: number }>(items: T[], rnd: () => number): T {
 // that does not turn Midnight keeps the palette it had before.
 const MIDNIGHT_SHARE = 0.10;
 const midnight = PALETTES.find((p) => p.name === 'Midnight')!;
+const FACE_ORDERS = [
+  [0, 1, 2],
+  [0, 2, 1],
+  [1, 0, 2],
+  [1, 2, 0],
+  [2, 0, 1],
+  [2, 1, 0],
+] as const;
 
 function pickPalette(rnd: () => number): Palette {
   const total = PALETTES.reduce((sum, item) => sum + item.weight, 0);
@@ -187,5 +197,6 @@ export function pickStyle(rnd: () => number): Style {
   const palette = pickPalette(rnd);
   const corners = pick(CORNERS, rnd).name;
   const roll = rnd();
-  return { palette, corners, void: roll < 0.2 ? 1 : roll < 0.26 ? 2 : 0 };
+  const faceOrder = FACE_ORDERS[Math.floor(rnd() * FACE_ORDERS.length)];
+  return { palette: { ...palette, faceOrder }, corners, void: roll < 0.2 ? 1 : roll < 0.26 ? 2 : 0 };
 }

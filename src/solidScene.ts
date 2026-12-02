@@ -309,6 +309,7 @@ const SOLID_FRAG = `
   uniform float uSpan;
   uniform vec2 uPointer;
   uniform vec3 uTop;
+  uniform ivec3 uFaceOrder;
   uniform vec3 uTopMid;
   uniform vec3 uTopLow;
   uniform vec3 uWarm;
@@ -352,6 +353,14 @@ const SOLID_FRAG = `
       return min(abs(inset.x), abs(inset.y));
     }
   #include <clipping_planes_pars_fragment>
+
+  #ifdef IRIDESCENT
+    vec3 toStudioAxes(vec3 world) {
+      // Top, right and left axes point toward the resting camera.
+      vec3 faces = vec3(-world.y, world.x, world.z);
+      return vec3(faces[uFaceOrder.y], -faces[uFaceOrder.x], faces[uFaceOrder.z]);
+    }
+  #endif
 
   const float SEAM = 4.2;
 
@@ -411,7 +420,10 @@ const SOLID_FRAG = `
     cool = mix(cool, mix(uLow, pale, (1.0 - dist) * 0.12), smoothstep(-0.15, -0.7, h));
     cool = mix(cool, uTop, smoothstep(0.5, 1.0, h) * 0.45);
 
-    vec3 color = (top * topF + warm * rightF + cool * leftF) / face;
+    vec3 faceWeights = vec3(topF, rightF, leftF);
+    vec3 color = (top * faceWeights[uFaceOrder.x]
+      + warm * faceWeights[uFaceOrder.y]
+      + cool * faceWeights[uFaceOrder.z]) / face;
 
       // Follow the square profile around bends and across the sheared caps.
       float edge = 1.0 - max(abs(vBeamSection.x), abs(vBeamSection.y));
@@ -458,6 +470,8 @@ const SOLID_FRAG = `
       // Translate the lighting rig under the cursor without shifting the grain.
       vec3 lightOrigin = point - 24.0 * uDown * uPointer.y;
     #ifdef IRIDESCENT
+      lightOrigin = toStudioAxes(lightOrigin);
+      ray = toStudioAxes(ray);
       color = vec3(0.018, 0.020, 0.030);
       color += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(34.0, 43.0),
         vec3(0.24,0.43,0.84), vec3(0.94,0.62,0.77));
@@ -741,6 +755,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
           uHasPos: { value: [3, 4, 5].map((side) => (open[side] ? 1 : 0)) },
           uPointer: { value: pointer },
           uTop: { value: srgb(palette.top) },
+          uFaceOrder: { value: palette.faceOrder ?? [0, 1, 2] },
           uWarm: { value: srgb(palette.right) },
           uCool: { value: srgb(palette.left) },
           uLow: { value: srgb(palette.low) },
@@ -918,6 +933,8 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     return 0;
   });
   const bases = flat.map((p, i) => p.clone().addScaledVector(VIEW, restLift[i]));
+  // Still renders draw the scene directly, before any orbit frame runs.
+  parts.forEach((part, i) => part.group.position.copy(bases[i]));
   const min = new Vector3(Infinity, Infinity, Infinity);
   const max = min.clone().negate();
   parts.forEach((part, i) => {
