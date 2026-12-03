@@ -29,13 +29,13 @@ export function frameScale(cssW: number, cssH: number): number {
 // top is below bottom so camera-up, which points down the artboard, lands at
 // the bottom of the screen. The negative scale reverses triangle winding;
 // the solid material renders its back side to compensate.
-export function makeSolidCamera(viewW = ART_W, viewH = ART_H): OrthographicCamera {
+export function makeSolidCamera(viewW = ART_W, viewH = ART_H, viewFromBelow = false): OrthographicCamera {
   const halfW = viewW / PX / 2;
   const halfH = viewH / PX / 2;
   const camera = new OrthographicCamera(-halfW, halfW, -halfH, halfH, 0.1, 200);
   const target = screenToWorld(ART_W / 2, ART_H / 2);
   camera.up.set(1, 0, 1);
-  camera.position.copy(target).addScaledVector(VIEW, 80);
+  camera.position.copy(target).addScaledVector(VIEW, viewFromBelow ? -80 : 80);
   camera.lookAt(target);
   camera.updateProjectionMatrix();
   camera.updateMatrixWorld(true);

@@ -19,12 +19,13 @@ const ease = (u: number) => {
   return t * t * (3 - 2 * t);
 };
 
-export function HiveThree({ tiles, palette, round = false, voidCount = 0, width, height, animate = false, style }: {
+export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFromBelow = false, width, height, animate = false, style }: {
   tiles: Tile[];
   palette: Palette;
   /** Round the two-arm corners. Joints of three or more stay sharp boxes. */
   round?: boolean;
   voidCount?: VoidCount;
+  viewFromBelow?: boolean;
   width: number;
   height: number;
   /** The live piece: rise, light, comb and orbit. Off for capture. */
@@ -51,7 +52,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, width,
     host.appendChild(renderer.domElement);
 
     const scale = frameScale(width, height);
-    const hive = buildHive(tiles, palette, width / scale, height / scale, round, voidCount);
+    const hive = buildHive(tiles, palette, width / scale, height / scale, round, voidCount, viewFromBelow);
     bornRef.current ??= performance.now();
     const born = bornRef.current;
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -240,7 +241,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, width,
       renderer.dispose();
       renderer.forceContextLoss();
     };
-  }, [tiles, palette, round, voidCount, width, height, animate]);
+  }, [tiles, palette, round, voidCount, viewFromBelow, width, height, animate]);
 
   return <div ref={hostRef} style={{ width, height, ...style }} />;
 }

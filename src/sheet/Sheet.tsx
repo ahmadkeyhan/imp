@@ -101,7 +101,7 @@ function Thumb({ entry }: { entry: Entry }) {
     const canvas = ref.current;
     if (!canvas) return;
     const token = { ok: true };
-    paintHiveStill(entry.hive.tiles, entry.art.palette, canvas, width, height, token, entry.art.corners === 'Round', entry.art.void);
+    paintHiveStill(entry.hive.tiles, entry.art.palette, canvas, width, height, token, entry.art.corners === 'Round', entry.art.void, entry.art.viewFromBelow);
     return () => {
       token.ok = false;
     };

@@ -315,6 +315,7 @@ const SOLID_FRAG = `
   uniform vec2 uPointer;
   uniform vec3 uTop;
   uniform ivec3 uFaceOrder;
+  uniform float uStudioSide;
   uniform vec3 uTopMid;
   uniform vec3 uTopLow;
   uniform vec3 uWarm;
@@ -473,8 +474,10 @@ const SOLID_FRAG = `
       // Translate the lighting rig under the cursor without shifting the grain.
       vec3 lightOrigin = point - 24.0 * uDown * uPointer.y;
     #ifdef IRIDESCENT
-      lightOrigin = toStudioAxes(lightOrigin);
-      ray = toStudioAxes(ray);
+      // The underside sees the opposite normals and rays. Move the entire
+      // studio rig to that side so the same panels still light the faces.
+      lightOrigin = toStudioAxes(lightOrigin * uStudioSide);
+      ray = toStudioAxes(ray * uStudioSide);
       color = vec3(0.018, 0.020, 0.030);
       color += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(34.0, 43.0),
         vec3(0.24,0.43,0.84), vec3(0.94,0.62,0.77));
@@ -535,6 +538,7 @@ const GROUND_FRAG = `
   uniform float uTime;
   uniform float uPx;
   uniform vec2 uArtCenter;
+  uniform float uViewSign;
   uniform vec2 uCursor;
   uniform float uSnap;
   uniform float uNight;
@@ -581,7 +585,7 @@ const GROUND_FRAG = `
     float h = clamp(height + uPointer.y * 0.7, -1.0, 1.0);
     // A flat field, as in the reference. Only the pointer adds a little air.
     vec3 color = uBg;
-    float glow = uPointer.x * across;
+    float glow = uPointer.x * across * uViewSign;
     color = mix(color, vec3(1.0), clamp(glow, 0.0, 1.0) * 0.05);
     if (uNight > 0.0) {
       // Dusk: only the ground goes dark. The beams keep their colors and glow against it.
@@ -674,9 +678,11 @@ export type SolidHive = {
 
 type Rod = { meshes: Mesh[]; axis: 0 | 1 | 2; sign: number; side: number; segments?: RodSegment[] };
 
-export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH = ART_H, round = false, voidCount: VoidCount = 0): SolidHive {
+export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH = ART_H, round = false, voidCount: VoidCount = 0, viewFromBelow = false): SolidHive {
   const scene = new Scene();
-  const camera = makeSolidCamera(viewW, viewH);
+  const camera = makeSolidCamera(viewW, viewH, viewFromBelow);
+  const viewSign = viewFromBelow ? -1 : 1;
+  const screenRight = RIGHT.clone().multiplyScalar(viewSign);
   const pointer = new Vector2();
   const origin = screenToWorld(ART_W / 2, ART_H / 2);
   const corners = hexCorners();
@@ -728,7 +734,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const shared = {
     uAssembled: { value: true },
     uSnap: { value: 0 },
-    uView: { value: VIEW.clone() },
+    uView: { value: VIEW.clone().multiplyScalar(viewSign) },
     uOrbitAmount: { value: 0 },
   };
   const beamDefines = palette.finish === 'iridescent' ? { IRIDESCENT: 1 } : {};
@@ -745,7 +751,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       const material = new ShaderMaterial({
         uniforms: {
           uOrigin: { value: origin },
-          uRight: { value: RIGHT },
+          uRight: { value: screenRight },
           uDown: { value: DOWN },
           uSpan: { value: 20 },
           uHalf: { value: BEAM / 2 },
@@ -759,6 +765,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
           uPointer: { value: pointer },
           uTop: { value: srgb(palette.top) },
           uFaceOrder: { value: palette.faceOrder ?? [0, 1, 2] },
+          uStudioSide: { value: viewSign },
           uWarm: { value: srgb(palette.right) },
           uCool: { value: srgb(palette.left) },
           uLow: { value: srgb(palette.low) },
@@ -796,7 +803,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       };
       const group = new Group();
       // Separate the crossing along the projection axis, keeping its silhouette registered.
-      const separation = (layer - (tile.layers.length - 1) / 2) * BEAM * 2;
+      const separation = (layer - (tile.layers.length - 1) / 2) * BEAM * 2 * viewSign;
       group.position.copy(screenToWorld(cx, cy)).addScaledVector(VIEW, separation);
       material.uniforms.uCenter.value = group.position;
       const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index, mask };
@@ -834,7 +841,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     }
   }
 
-  const figure = seat && makeHiveFigure(seat.name, seat.mirrored, seat.rotation);
+  const figure = seat && makeHiveFigure(seat.name, seat.mirrored !== viewFromBelow, seat.rotation * viewSign);
   if (seat && figure) {
     figure.group.position.copy(DIR[seat.arm]).multiplyScalar(2.5).addScaledVector(DIR[seat.normal], BEAM / 2);
     if (seat.name === 'Gazer') figure.group.position.addScaledVector(DIR[seat.flank], BEAM / 2);
@@ -857,8 +864,8 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       const [x0, y0] = corners[edge];
       const [x1, y1] = corners[(edge + 1) % 6];
       // Behind every beam. A shallow offset leaves the dashes on the receding faces.
-      const p0 = screenToWorld(cx + x0, cy + y0).addScaledVector(VIEW, -7);
-      const p1 = screenToWorld(cx + x1, cy + y1).addScaledVector(VIEW, -7);
+      const p0 = screenToWorld(cx + x0, cy + y0).addScaledVector(VIEW, -7 * viewSign);
+      const p1 = screenToWorld(cx + x1, cy + y1).addScaledVector(VIEW, -7 * viewSign);
       gridPts.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
     }
   }
@@ -910,6 +917,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       uTime: { value: 0 },
       uPx: { value: PX },
       uArtCenter: { value: new Vector2(ART_W / 2, ART_H / 2) },
+      uViewSign: { value: viewSign },
       uCursor: { value: new Vector2(1e5, 1e5) },
       uSnap: shared.uSnap,
       uNight: { value: 0 },
@@ -934,8 +942,8 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       // Both ends must agree on the depth of the patterned rod, including
       // when either end belongs to a weave. Keep its crossing behind it.
       const layer = layers.indexOf(part.mask);
-      const separation = (layer - (layers.length - 1) / 2) * BEAM * 2;
-      const crossingDepth = part.mask[side] === '1' ? 0 : -BEAM * 2;
+      const separation = (layer - (layers.length - 1) / 2) * BEAM * 2 * viewSign;
+      const crossingDepth = part.mask[side] === '1' ? 0 : -BEAM * 2 * viewSign;
       const localLift = -DIR[side].dot(VIEW) * REACH + crossingDepth - separation;
       // During orbit, lift the whole connection from its shared midpoint.
       const neighbor = walk.neighbor(part.index, side);
@@ -1093,7 +1101,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     });
     const turnBy = new Quaternion()
       .setFromAxisAngle(DOWN, yaw)
-      .multiply(new Quaternion().setFromAxisAngle(RIGHT, pitch));
+      .multiply(new Quaternion().setFromAxisAngle(screenRight, pitch));
     const pivot = origin.clone().lerp(middle, amount);
     const offset = rest.position.clone().sub(origin).setLength(80 + 100 * amount).applyQuaternion(turnBy);
     shared.uView.value.copy(offset).normalize();
@@ -1111,7 +1119,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     groundMat.uniforms.uNight.value = live.night;
     groundMat.uniforms.uField.value = live.field;
     groundMat.uniforms.uTime.value = live.time;
-    groundMat.uniforms.uCursor.value.copy(live.cursor);
+    groundMat.uniforms.uCursor.value.set(live.cursor.x * viewSign, live.cursor.y);
   };
 
   return {
@@ -1120,7 +1128,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     assemble,
     buildTime,
     scene,
-    tease: walk.tease,
+    tease: new Vector2(walk.tease.x, walk.tease.y * viewSign),
     camera,
     pointer,
     groups,
@@ -1165,6 +1173,7 @@ export function paintHiveStill(
   token: { ok: boolean },
   round = false,
   voidCount: VoidCount = 0,
+  viewFromBelow = false,
 ) {
   queue.push(() => {
     if (!token.ok) return;
@@ -1174,7 +1183,7 @@ export function paintHiveStill(
     shared.setSize(width, height, false);
     shared.setClearColor(0x000000, 0);
     shared.outputColorSpace = SRGBColorSpace;
-    const hive = buildHive(tiles, palette, ART_W, ART_H, round, voidCount);
+    const hive = buildHive(tiles, palette, ART_W, ART_H, round, voidCount, viewFromBelow);
     shared.render(hive.scene, hive.camera);
     if (token.ok) {
       target.width = Math.round(width * dpr);

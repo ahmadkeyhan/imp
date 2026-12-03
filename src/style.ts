@@ -154,6 +154,7 @@ export type VoidCount = 0 | 1 | 2;
 
 export type Style = {
   palette: Palette;
+  viewFromBelow: boolean;
   /** Elbows only. Joints of three or more stay sharp boxes. */
   corners: Corners;
   void: VoidCount;
@@ -198,5 +199,6 @@ export function pickStyle(rnd: () => number): Style {
   const corners = pick(CORNERS, rnd).name;
   const roll = rnd();
   const faceOrder = FACE_ORDERS[Math.floor(rnd() * FACE_ORDERS.length)];
-  return { palette: { ...palette, faceOrder }, corners, void: roll < 0.2 ? 1 : roll < 0.26 ? 2 : 0 };
+  const viewFromBelow = rnd() < 0.5;
+  return { palette: { ...palette, faceOrder }, viewFromBelow, corners, void: roll < 0.2 ? 1 : roll < 0.26 ? 2 : 0 };
 }
