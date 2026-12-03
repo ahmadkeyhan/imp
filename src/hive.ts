@@ -71,8 +71,10 @@ const DENSITIES = [
   { name: 'Dense', weight: 26, bias: -0.2 },
 ];
 
-// Share of seeds built as a mirror image of themselves across one hex axis.
-const SYMMETRIC = 0.08;
+// Shares of eligible footprints deliberately built with each symmetry.
+const MIRROR_SHARE = 0.12;
+const THREEFOLD_SHARE = 0.07;
+const SIXFOLD_SHARE = 0.03;
 
 function pickWeighted<T extends { weight: number }>(items: T[], rnd: () => number): T {
   const total = items.reduce((sum, item) => sum + item.weight, 0);
@@ -406,19 +408,36 @@ export function generateHive(rnd: () => number): Hive {
       return footprint.inside(cell.q, cell.r) === footprint.inside(mq, mr);
     }),
   );
-  const mirror = rnd() < SYMMETRIC && axes.length ? axes[Math.floor(rnd() * axes.length)] : -1;
+  const roll = rnd();
+  const rotate = roll >= MIRROR_SHARE && roll < MIRROR_SHARE + THREEFOLD_SHARE && footprint.name !== 'Twin' ? 2
+    : roll >= MIRROR_SHARE + THREEFOLD_SHARE && roll < MIRROR_SHARE + THREEFOLD_SHARE + SIXFOLD_SHARE &&
+      (footprint.name === 'Hive' || footprint.name === 'Ring') ? 1 : 0;
+  const mirror = roll < MIRROR_SHARE && axes.length ? axes[Math.floor(rnd() * axes.length)] : -1;
   // A mirrored half, or the thin ring, that also leans empty has only a
   // handful of answers.
-  const sparse = mirror < 0 && footprint.name !== 'Ring';
+  const sparse = mirror < 0 && !rotate && footprint.name !== 'Ring';
   const densityChoice = pickWeighted(sparse ? DENSITIES : DENSITIES.filter((item) => item.name !== 'Sparse'), rnd);
   const partner = cells.map((cell) => {
     if (mirror < 0) return -1;
     const [mq, mr] = mirrorCell(cell.q, cell.r, mirror);
     return lookup.get(`${mq},${mr}`) ?? -1;
   });
+  // Check every image of the cell, even when the search fills an orbit out of order.
+  const rotations = cells.map(cell => {
+    const images = [];
+    for (let steps = rotate; steps > 0 && steps < 6; steps += rotate) {
+      const [q, r] = turn(cell.q, cell.r, steps);
+      images.push({ index: lookup.get(`${q},${r}`)!, steps });
+    }
+    return images;
+  });
+  const hasRotation = (steps: number) => cells.every((cell, i) => {
+    const [q, r] = turn(cell.q, cell.r, steps);
+    return assigned[lookup.get(`${q},${r}`)!] === turnMask(assigned[i], steps);
+  });
   // Spanning a ten-cell triangle as one cycle forces the same few outlines.
   // Favor single cycles on the larger boards, where the path can actually vary.
-  let singleLoop = mirror < 0 && footprint.name !== 'Triangle' && densityChoice.name === 'Loop';
+  let singleLoop = mirror < 0 && !rotate && footprint.name !== 'Triangle' && densityChoice.name === 'Loop';
   // Vary where sparse searches begin when multiple cells are equally constrained.
   const varyOrder = singleLoop || densityChoice.name === 'Sparse';
   const priority = cells.map((_, index) => varyOrder ? rnd() : index);
@@ -429,6 +448,12 @@ export function generateHive(rnd: () => number): Hive {
       const span = (outer: number) => 1 << (6 - countBits(outer));
       return span(cells[a].outer) - span(cells[b].outer) || priority[a] - priority[b];
     });
+  if (rotate) {
+    // Fill one orbit at a time so forced masks prune the search immediately.
+    const rank = new Map(order.map((at, index) => [at, index]));
+    const orbitRank = (at: number) => Math.min(rank.get(at)!, ...rotations[at].map(image => rank.get(image.index)!));
+    order.sort((a, b) => orbitRank(a) - orbitRank(b));
+  }
   const wantImpossible = rnd() < IMPOSSIBLE;
 
   const legal = (index: number): number[] => {
@@ -459,6 +484,7 @@ export function generateHive(rnd: () => number): Hive {
       const formed = assigned.some((mask) => mask !== 0) && !piecesSplit(cells, assigned);
       // The same loop can sit anywhere the footprint allows. Only a structure
       // that reaches every side of its footprint has one position.
+      if ((rotate === 2 && hasRotation(1)) || (mirror >= 0 && hasRotation(2))) return false;
       return formed && spans(cells, assigned, footprint.inside) && isPossible(cells, assigned) !== wantImpossible;
     }
     const at = order[step];
@@ -471,6 +497,12 @@ export function generateHive(rnd: () => number): Hive {
         const forced = mirrorMask(assigned[twin], mirror);
         options = options.includes(forced) ? [forced] : [];
       }
+    }
+    if (rotate) {
+      options = options.filter(mask => rotations[at].every(({ index, steps }) => {
+        const image = index === at ? mask : assigned[index];
+        return image < 0 || image === turnMask(mask, steps);
+      }));
     }
     for (const mask of options) {
       assigned[at] = mask;
@@ -497,7 +529,7 @@ export function generateHive(rnd: () => number): Hive {
       singleLoop = false;
       continue;
     }
-    if (mirror >= 0 || attempt >= 4 || !mirrored()) break;
+    if (rotate || mirror >= 0 || attempt >= 4 || !mirrored()) break;
     for (const at of order) assigned[at] = -1;
   }
 

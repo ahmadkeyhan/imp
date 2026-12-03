@@ -29,7 +29,7 @@ Generation is randomized backtracking in `generateHive` (`src/hive.ts`):
 
 - Footprint, weighted: Hive 35, Ring 30, Twin 20, Triangle 15. Core (inner 7 cells) is commented out. It collapsed to one triangle.
 - The search rolls a density bias (Sparse 46, Dense 26, Medium 16, Loop 12). Sparse bias is skipped on a mirror and on a Ring. The published Density trait counts rods against the 42 possible connections across the full hive. Up to 15 rods is Sparse, 16 to 27 is Medium, and 28 or more is Dense.
-- Symmetry is rare (`SYMMETRIC = 0.08`) and only across an axis the footprint already has. Accidental mirrors are thrown out and the search starts over, up to 4 times.
+- The generator requests Mirror on 12% of footprints, Threefold on 7% of eligible footprints (Hive, Ring, Triangle), and Sixfold on 3% of eligible footprints (Hive, Ring). An unsupported roll uses the ordinary search. Deliberate symmetry is enforced while placing rods. The published trait measures the finished layout.
 - One road network. A single-crossing stub is rejected (`countBits === 1` is skipped). Empty hives are rejected. Occupied cells must touch every side of the footprint, so the same loop cannot slide to a second place.
 - A 4-, 5-, or 6-crossing cell may be drawn as stacked layers (`stackLayers`). The solid view ignores layers and uses `name`.
 
