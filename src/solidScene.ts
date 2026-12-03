@@ -225,13 +225,7 @@ function buildElbow(arms: [number, number], patterns: Set<number>): BufferGeomet
     const { n, b } = axesFor(u);
     const frame = (reach: number) => ({ p: u.clone().multiplyScalar(reach), n, b });
 
-    if (!patterns.has(i)) {
-      appendSweep(bucket, prof, [frame(BEND), frame(REACH)], false, true, CUT_NORMAL[i]);
-      continue;
-    }
-    for (const { from, to } of rodSegments()) {
-      appendSweep(bucket, prof, [frame(Math.max(BEND, from)), frame(to)], from > BEND, true);
-    }
+    if (!patterns.has(i)) appendSweep(bucket, prof, [frame(BEND), frame(REACH)], false, true, CUT_NORMAL[i]);
   }
   const cut = patterns.has(arms[0]) ? -1 : patterns.has(arms[1]) ? 1 : 0;
   appendElbow(bucket, prof, DIR[arms[0]], DIR[arms[1]], cut);
@@ -819,20 +813,19 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       } else {
         part.hub = new Mesh(jointGeo, cutAt([]));
         group.add(part.hub);
-        for (let side = 0; side < 6; side++) {
-          if (!open[side]) continue;
-          const { axis, sign } = RODS[side];
-
-          const segments = patterns.has(side) ? rodSegments() : undefined;
-          const rodMaterial = cutAt([side]);
-          const meshes = Array.from({ length: segments?.length ?? 1 }, () => {
-            const mesh = new Mesh(rodGeo, rodMaterial);
-            placeRod(mesh, axis, sign);
-            group.add(mesh);
-            return mesh;
-          });
-          part.rods.push({ meshes, axis, sign, side, segments });
-        }
+      }
+      for (let side = 0; side < 6; side++) {
+        if (!open[side] || (roundedArms && !patterns.has(side))) continue;
+        const { axis, sign } = RODS[side];
+        const segments = patterns.has(side) ? rodSegments() : undefined;
+        const rodMaterial = cutAt([side]);
+        const meshes = Array.from({ length: segments?.length ?? 1 }, () => {
+          const mesh = new Mesh(rodGeo, rodMaterial);
+          placeRod(mesh, axis, sign);
+          group.add(mesh);
+          return mesh;
+        });
+        part.rods.push({ meshes, axis, sign, side, segments });
       }
       part.lift.copy(walk.lift[index]);
       parts.push(part);
@@ -1004,6 +997,22 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   }
 
   const STROKE_S = Math.min(0.26, 3.2 / Math.max(1, strokes.size));
+  const PLATE_TURN_S = 0.80;
+  const PLATE_STAGGER_S = 0.11;
+  const PLATE_PAUSE_S = 0.75;
+  const plateTurns = parts.flatMap(part => part.rods.flatMap(rod => {
+    if (!rod.segments) return [];
+    const stroke = strokes.get(joined(part.index, walk.neighbor(part.index, rod.side)));
+    const leaving = !stroke || stroke.from === part.index;
+    const axis = DIR[rod.side].clone().multiplyScalar(leaving ? 1 : -1);
+    return rod.meshes.map((mesh, index) => ({
+      mesh,
+      axis,
+      delay: (leaving ? index : 2 * rod.meshes.length - 1 - index) * PLATE_STAGGER_S,
+    }));
+  }));
+  const plateCycle = Math.max(0, ...plateTurns.map(plate => plate.delay)) + PLATE_TURN_S + PLATE_PAUSE_S;
+  let plateLoopStart: number | undefined;
   // The last term lets the last joint finish its bounce, or it stays swollen.
   const buildTime = START_S + strokes.size * STROKE_S + 0.45;
   // Past this, the whole arm is outside its cell and already clipped away.
@@ -1026,23 +1035,23 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       setRodSegment(mesh, rod, Math.max(from, segment?.from ?? from), Math.min(to, segment?.to ?? to));
     });
   };
-  const finishRod = (rod: Rod) => {
-    rod.meshes.forEach((mesh, index) => {
-      if (mesh.geometry !== rodGeo) return;
-      const segment = rod.segments?.[index];
-      const key = [rod.side, segment?.from ?? HUB, segment?.to ?? REACH].join(':');
-      let geo = cutRods.get(key);
-      if (!geo) {
-        geo = buildCutRod(rod.side, segment);
-        cutRods.set(key, geo);
-      }
-      mesh.geometry = geo;
-      mesh.visible = true;
-      mesh.position.set(0, 0, 0);
-      mesh.rotation.set(0, 0, 0);
-      mesh.scale.set(1, 1, 1);
-    });
+  const finishSegment = (rod: Rod, index: number) => {
+    const mesh = rod.meshes[index];
+    if (mesh.geometry !== rodGeo) return;
+    const segment = rod.segments?.[index];
+    const key = [rod.side, segment?.from ?? HUB, segment?.to ?? REACH].join(':');
+    let geo = cutRods.get(key);
+    if (!geo) {
+      geo = buildCutRod(rod.side, segment);
+      cutRods.set(key, geo);
+    }
+    mesh.geometry = geo;
+    mesh.visible = true;
+    mesh.position.set(0, 0, 0);
+    mesh.rotation.set(0, 0, 0);
+    mesh.scale.set(1, 1, 1);
   };
+  const finishRod = (rod: Rod) => rod.meshes.forEach((_, index) => finishSegment(rod, index));
   for (const part of parts) {
     for (const rod of part.rods) finishRod(rod);
   }
@@ -1050,6 +1059,10 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const assemble = (seconds: number) => {
     const done = seconds >= buildTime;
     shared.uAssembled.value = done;
+    if (!done && plateLoopStart !== undefined) {
+      plateLoopStart = undefined;
+      for (const plate of plateTurns) plate.mesh.quaternion.identity();
+    }
     figureBuilt = done;
     if (!done && figure) {
       figureFade = 0;
@@ -1115,6 +1128,17 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   };
 
   const tick: SolidHive['tick'] = (live) => {
+    if (shared.uAssembled.value && plateTurns.length && live.time > 0) {
+      plateLoopStart ??= live.time;
+      const phase = (live.time - plateLoopStart) % plateCycle;
+      for (const { mesh, axis, delay } of plateTurns) {
+        const turn = span01(phase, delay, PLATE_TURN_S);
+        // A late overshoot settles with zero velocity at the end of the turn.
+        const eased = turn * turn * (3 - 2 * turn) + 16 * turn ** 5 * (1 - turn) ** 2;
+        // A square plate has the same silhouette after a quarter-turn.
+        mesh.quaternion.setFromAxisAngle(axis, turn === 1 ? 0 : eased * Math.PI / 2);
+      }
+    }
     shared.uSnap.value = live.snap;
     groundMat.uniforms.uNight.value = live.night;
     groundMat.uniforms.uField.value = live.field;
