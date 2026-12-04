@@ -5,9 +5,11 @@ import { pickStyle } from '../src/style.ts';
 import { buildHive } from '../src/solidScene.ts';
 import { VIEW } from '../src/solidView.ts';
 
+import { waterfallRoute } from '../src/waterfallRoute.ts';
+
 const seed = '9dbc6a92d47f3bf0d486092adba2ca213e32c3cb7c2a70b91d7a9c1e4cbc845f';
 const rnd = seeded(seed);
-const { tiles } = generateHive(rnd);
+const reference = generateHive(rnd);
 const style = pickStyle(rnd);
 const renderer = new T.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
 renderer.setPixelRatio(1.5);
@@ -15,15 +17,20 @@ renderer.setSize(400, 435);
 renderer.setClearColor(style.palette.background);
 const v = (x,y,z) => new T.Vector3(x,y,z);
 const axes = [v(-1,0,0),v(0,-1,0),v(0,0,-1),v(1,0,0),v(0,1,0),v(0,0,1)];
-const side = (a,b) => NEIGHBORS.findIndex(([q,r]) => tiles[a].q+q===tiles[b].q && tiles[a].r+r===tiles[b].r);
+const waterfallSeed = '6bcca3324d92065ab52a5301beae9df7cf99e07fbb8a68539ccdf98a35bda7c7';
 
 function study(kind) {
-  const hive = buildHive(tiles,style.palette,ART_W,ART_H,false,0);
+  const waterRng = seeded(waterfallSeed);
+  const { tiles } = kind === 'waterfall' ? generateHive(waterRng) : reference;
+  const art = kind === 'waterfall' ? pickStyle(waterRng) : style;
+  const side = (a,b) => NEIGHBORS.findIndex(([q,r]) => tiles[a].q+q===tiles[b].q && tiles[a].r+r===tiles[b].r);
+
+  const hive = buildHive(tiles,art.palette,ART_W,ART_H,false,0);
   const layers = tiles.map(()=>[]);
   let index=0;
   tiles.forEach((tile,i)=>{if(tile.name!=='000000') for(const mask of tile.layers) layers[i].push({mask,group:hive.groups[index++].group});});
   const layer = (i,s) => layers[i].find(entry=>entry.mask[s]==='1');
-  const route = kind==='ladder' ? [9,10,11] : kind==='bridge' ? [0,4,9] : [12,7,3,0,4,9,13];
+  const route = kind==='ladder' ? [9,10,11] : kind==='bridge' ? [0,4,9] : waterfallRoute(tiles);
   const scene=hive.scene;
   scene.add(new T.HemisphereLight(0xfff5e9,0x78648b,2));
   const light=new T.DirectionalLight(0xfff4dc,2.1);light.position.set(-3,-8,5);scene.add(light);
@@ -50,24 +57,47 @@ function study(kind) {
   renderer.render(scene,hive.camera);
   const before=renderer.domElement.toDataURL();
   if(kind==='waterfall'){
-    for(let k=0;k<route.length;k++){
-      const s=side(route[k],route[k===0?1:k-1]);
-      layer(route[k],s).group.position.copy(points[k]);
+    // Shade the existing top faces in place, including their original depth,
+    // bevels and cell cuts. Only the vertical arm pair is removed.
+    function wet(mesh, lateral) {
+      const original=mesh.material;
+      const mat=original.clone();
+      mat.uniforms=original.uniforms;
+      const marker='vec3 dx = dFdx(vWorld)';
+      if (!mat.fragmentShader.includes(marker)) throw Error('Missing beam shading hook');
+      mat.fragmentShader=mat.fragmentShader.replace(marker, [
+        'if (n.y < -0.92) {',
+        '  float bank = '+lateral+';',
+        '  float ripple = sin(offset.x * 7.0 + offset.z * 5.0 + 0.7*sin(offset.z*3.0));',
+        '  vec3 water = mix(vec3(.12,.42,.48),vec3(.38,.72,.73), .49+.16*ripple);',
+        '  color = mix(color, water, 1.0-smoothstep(1.03,1.16,bank));',
+        '}',
+        marker,
+      ].join('\n'));
+      mesh.material=mat;
     }
-    hideArm(12,4);hideArm(13,1);
-    const surface=points.map(pt=>pt.clone().add(v(0,-1.75,0)));
-    const water=0x468f99;
-    for(let k=1;k<surface.length;k++){
-      const a=surface[k-1],b=surface[k],alongX=Math.abs(a.x-b.x)>1;
-      mesh(new T.BoxGeometry(alongX?14.15:2.15,.07,alongX?2.15:14.15),water,a.clone().lerp(b,.5),{roughness:.16});
-      for(const sign of [-1,1]){
-        const margin=alongX?v(0,0,1.28*sign):v(1.28*sign,0,0);
-        mesh(new T.BoxGeometry(alongX?12:.32,.38,alongX?.32:12),style.palette.topMid,a.clone().lerp(b,.5).add(margin).add(v(0,-.12,0)));
+    for(let i=0;i<route.length;i++){
+      const id=route[i];
+      const bedSides=[];
+      if(i>0) bedSides.push(side(id,route[i-1]));
+      if(i+1<route.length) bedSides.push(side(id,route[i+1]));
+      const {mask,group}=layer(id,bedSides[0]);
+      const distances=['max(abs(offset.x),abs(offset.z))'];
+      for(const s of bedSides){
+        const axis=s%3===0?'x':'z', across=axis==='x'?'z':'x';
+        const width='abs(offset.'+across+')';
+        wet(group.children[1+[...mask.slice(0,s)].filter(c=>c==='1').length],width);
+        distances.push('max('+width+', '+(s<3?'':'-')+'offset.'+axis+')');
       }
+      wet(group.children[0], distances.reduce((a,b)=>'min('+a+','+b+')'));
     }
-    const lip=surface[0].clone().add(v(1.78,0,0));
+    hideArm(route[0],4);
+    hideArm(route.at(-1),1);
+    const lip=layer(route[0],4).group.position.clone().add(v(0,-1.75,0));
+    const flow=axes[side(route[0],route[1])].clone().negate();
+    const across=v(-flow.z,0,flow.x);
     for(let n=0;n<29;n++){
-      const t=n/28, z=(t-.5)*2.15, a=lip.clone().add(v(0,0,z)), b=a.clone().add(v(.32,1,0)), c=b.clone().add(v(.09,11,.09*Math.sin(n)));
+      const t=n/28, z=(t-.5)*2.15, a=lip.clone().addScaledVector(across,z), b=a.clone().addScaledVector(flow,.24).add(v(0,1,0)), c=a.clone().addScaledVector(flow,.30).add(v(0,12,0));
       const tint=[0x9dd4d1,0x62a9b8,0xe0f4ed,0x83bfca][(n*7+Math.floor(n/5))%4];
       strand(a,b,.065,tint);strand(b,c,.065,tint);
       mesh(new T.SphereGeometry(.12+.09*Math.abs(Math.sin(n)),8,6),0xd2ebe7,c);
