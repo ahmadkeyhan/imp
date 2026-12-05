@@ -19,18 +19,18 @@ npm run dev
 
 ## What a piece is
 
-A flat-top hex board, center plus two rings (`HIVE_R = 2`). Each cell is a 6-bit mask, `tile.name`, digits `'0'`/`'1'`. Digit 0 is the upper-left edge, then clockwise: NW, N, NE, SE, S, SW. A shared edge is the opposite digit (0–3, 1–4, 2–5).
+A radius-3 flat-top hex board has a center cell and two surrounding rings, for 19 cells total. Each cell is a 6-bit mask, `tile.name`, digits `'0'`/`'1'`. Digit 0 is the upper-left edge, then clockwise: NW, N, NE, SE, S, SW. A shared edge is the opposite digit (0–3, 1–4, 2–5).
 
 Those six sides are three world axes. Sides 0 and 3 step x, 1 and 4 step y, 2 and 5 step z, opposite directions. Walking a loop adds those steps. A loop that does not return to the same point cannot be built. The camera looks along `(1, -1, 1)`, which is the kernel of the projection, so the mismatch is only in depth.
 
 `IMPOSSIBLE` is `1`. Every accepted frame is a paradox. Set it to `0` and every frame is buildable.
 
-Generation is randomized backtracking in `generateHive` (`src/hive.ts`):
+Generation uses randomized backtracking in `generateHive` (`src/hive.ts`):
 
 - Footprint, weighted: Hive 35, Ring 30, Twin 20, Triangle 15. Core (inner 7 cells) is commented out. It collapsed to one triangle.
-- The search rolls a density bias (Sparse 46, Dense 26, Medium 16, Loop 12). Sparse bias is skipped on a mirror and on a Ring. The published Density trait counts rods against the 42 possible connections across the full hive. Up to 15 rods is Sparse, 16 to 27 is Medium, and 28 or more is Dense.
+- The search rolls a density bias (Sparse 46, Dense 26, Medium 16, Loop 12). Sparse bias is skipped on a mirror and on a Ring. The published Density trait counts rods against the full board capacity. Radius 3 has 42 connections, with Medium starting at 16 rods and Dense at 28.
 - The generator requests Mirror on 12% of footprints, Threefold on 7% of eligible footprints (Hive, Ring, Triangle), and Sixfold on 3% of eligible footprints (Hive, Ring). An unsupported roll uses the ordinary search. Deliberate symmetry is enforced while placing rods. The published trait measures the finished layout.
-- One road network. A single-crossing stub is rejected (`countBits === 1` is skipped). Empty hives are rejected. Occupied cells must touch every side of the footprint, so the same loop cannot slide to a second place.
+- One road network. Rods may end freely at a cell with one occupied side. Every token requires at least two bounded loops and 12 joint-to-joint rods. Occupied cells must touch every side of the footprint, so the same loop cannot slide to a second place.
 - A 4-, 5-, or 6-crossing cell may be drawn as stacked layers (`stackLayers`). The solid view ignores layers and uses `name`.
 
 `measureHive` names the whole frame, not a part of it: Penrose (one 3-corner loop), Loop, Figure-8, Spectacles, Theta, Chain, Lattice. It also counts cells, loops, paradoxes, and symmetry (None, Mirror, Threefold, Sixfold). Build order is a breadth-first walk from the topmost joint.

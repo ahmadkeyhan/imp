@@ -530,6 +530,7 @@ const GROUND_FRAG = `
   uniform vec3 uGrid;
   uniform vec3 uShade;
   uniform float uField;
+  uniform float uGridLight;
   uniform float uTime;
   uniform float uPx;
   uniform vec2 uArtCenter;
@@ -566,10 +567,10 @@ const GROUND_FRAG = `
 
     color = mix(color, color * mix(vec3(1.0), uShade, 0.55), smoothstep(0.3, 1.35, far) * mix(0.1, 0.55, uNight));
     color = mix(color, uTop, exp(-dot(art, art) / (330.0 * 330.0)) * mix(0.0, 0.34, uNight));
-    color = mix(color, vec3(1.0), swell * fade * (0.13 + uSnap * 0.2));
+    color = mix(color, vec3(1.0), uGridLight * swell * fade * (0.13 + uSnap * 0.2));
     vec3 ink = mix(uGrid * 0.86, uTop, uNight);
-    color = mix(color, ink, line * outside * (fade * mix(0.1, 0.14, uNight) + swell * 0.45));
-    color = mix(color, vec3(1.0), line * near * 0.75);
+    color = mix(color, ink, uGridLight * line * outside * (fade * mix(0.1, 0.14, uNight) + swell * 0.45));
+    color = mix(color, vec3(1.0), uGridLight * line * near * 0.75);
     return color;
   }
 
@@ -657,7 +658,8 @@ export type SolidHive = {
   tease: Vector2;
   scene: Scene;
   camera: ReturnType<typeof makeSolidCamera>;
-  pointer: Vector2;
+  setPointer: (x: number, y: number) => void;
+  resetPointer: () => void;
   groups: Array<{ group: Group }>;
   bases: Vector3[];
   dispose: () => void;
@@ -679,6 +681,9 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const viewSign = viewFromBelow ? -1 : 1;
   const screenRight = RIGHT.clone().multiplyScalar(viewSign);
   const pointer = new Vector2();
+  // Rest the Midnight panels at the upper-left hover look in studio coordinates.
+  const restLight = palette.finish === 'iridescent' ? new Vector2(-0.5, -0.9 * viewSign) : new Vector2();
+  const beamPointer = restLight.clone();
   const origin = screenToWorld(ART_W / 2, ART_H / 2);
   const corners = hexCorners();
   const jointGeo = new BoxGeometry(BEAM, BEAM, BEAM);
@@ -757,7 +762,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
           uBlush: { value: srgb(palette.blush) },
           uHasNeg: { value: [0, 1, 2].map((side) => (open[side] ? 1 : 0)) },
           uHasPos: { value: [3, 4, 5].map((side) => (open[side] ? 1 : 0)) },
-          uPointer: { value: pointer },
+          uPointer: { value: beamPointer },
           uTop: { value: srgb(palette.top) },
           uFaceOrder: { value: palette.faceOrder ?? [0, 1, 2] },
           uStudioSide: { value: viewSign },
@@ -914,6 +919,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       uGrid: { value: srgb(palette.grid) },
       uShade: { value: srgb(palette.shade) },
       uField: { value: 0 },
+      uGridLight: { value: palette.name === 'Midnight' ? 0.4 : 1 },
       uTime: { value: 0 },
       uPx: { value: PX },
       uArtCenter: { value: new Vector2(ART_W / 2, ART_H / 2) },
@@ -1157,7 +1163,14 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     scene,
     tease: new Vector2(walk.tease.x, walk.tease.y * viewSign),
     camera,
-    pointer,
+    setPointer(x, y) {
+      pointer.set(x, y);
+      beamPointer.set(x, y);
+    },
+    resetPointer() {
+      pointer.set(0, 0);
+      beamPointer.copy(restLight);
+    },
     groups,
     bases,
     dispose: () => {

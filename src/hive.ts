@@ -14,6 +14,8 @@ const HEX_CY = 80*Math.sin(Math.PI/3);
 // Chance the hive is an impossible object. 0 keeps every structure buildable
 // in 3D. 1 keeps only structures whose beams fail to close.
 export const IMPOSSIBLE = 1;
+const MIN_RODS = 12;
+const MIN_LOOPS = 2;
 
 // Sides 0 and 3 step x, sides 1 and 4 step y, sides 2 and 5 step z.
 // Opposite sides step opposite ways. A loop that does not return to the same
@@ -21,9 +23,8 @@ export const IMPOSSIBLE = 1;
 const AXIS = [0, 1, 2, 0, 1, 2];
 const STEP = [-1, -1, -1, 1, 1, 1];
 
-// The board is the center and two rings. A footprint picks the cells beams may use.
-const HIVE_R = 2;
-const HIVE_EDGES = 3 * HIVE_R * (3 * HIVE_R + 1);
+// Token radius includes the center cell. Axial distance counts only the rings.
+const RINGS = 2;
 
 function radius(q: number, r: number): number {
   return Math.max(Math.abs(q), Math.abs(r), Math.abs(q + r));
@@ -44,8 +45,8 @@ const TWIN_AXES: ReadonlyArray<readonly [number, number]> = [
 ];
 
 const FOOTPRINTS: Footprint[] = [
-  { name: 'Hive', weight: 35, pick: () => (q, r) => radius(q, r) <= 2 },
-  { name: 'Ring', weight: 30, pick: () => (q, r) => radius(q, r) >= 1 && radius(q, r) <= 2 },
+  { name: 'Hive', weight: 35, pick: () => (q, r) => radius(q, r) <= RINGS },
+  { name: 'Ring', weight: 30, pick: () => (q, r) => radius(q, r) >= RINGS - 1 && radius(q, r) <= RINGS },
   { name: 'Triangle', weight: 15,
     pick: (rnd) => {
       const flip = rnd() < 0.5 ? 1 : -1;
@@ -55,7 +56,7 @@ const FOOTPRINTS: Footprint[] = [
   { name: 'Twin', weight: 20,
     pick: (rnd) => {
       const [dq, dr] = TWIN_AXES[Math.floor(rnd() * TWIN_AXES.length)];
-      return (q, r) => radius(q - dq, r - dr) <= 1 || radius(q + dq, r + dr) <= 1;
+      return (q, r) => radius(q - dq, r - dr) < RINGS || radius(q + dq, r + dr) < RINGS;
     },
   },
   // The inner 7 cells. Left out: most seeds there were the same triangle.
@@ -115,17 +116,6 @@ function mirrorMask(mask: number, k: number): number {
 
 function turnMask(mask: number, steps: number): number {
   return mapMask(mask, (s) => (s + steps) % 6);
-}
-
-function pickFootprint(rnd: () => number): { name: string; inside: Inside } {
-  const total = FOOTPRINTS.reduce((sum, footprint) => sum + footprint.weight, 0);
-  let roll = rnd() * total;
-  for (const footprint of FOOTPRINTS) {
-    roll -= footprint.weight;
-    if (roll < 0) return { name: footprint.name, inside: footprint.pick(rnd) };
-  }
-  const last = FOOTPRINTS[FOOTPRINTS.length - 1];
-  return { name: last.name, inside: last.pick(rnd) };
 }
 
 // Screen step from (q, r) to a neighbor. Index is the side digit.
@@ -248,9 +238,9 @@ function bit(mask: number, side: number): number {
 
 function buildCells(inside: Inside): Cell[] {
   const coords: { q: number; r: number }[] = [];
-  for (let q = -HIVE_R; q <= HIVE_R; q++) {
-    for (let r = -HIVE_R; r <= HIVE_R; r++) {
-      if (radius(q, r) <= HIVE_R) coords.push({ q, r });
+  for (let q = -RINGS; q <= RINGS; q++) {
+    for (let r = -RINGS; r <= RINGS; r++) {
+      if (radius(q, r) <= RINGS) coords.push({ q, r });
     }
   }
 
@@ -394,7 +384,8 @@ function spans(cells: Cell[], assigned: number[], inside: Inside): boolean {
 // seed copies every mask onto its mirror cell, across an axis the footprint
 // is symmetric about.
 export function generateHive(rnd: () => number): Hive {
-  const footprint = pickFootprint(rnd);
+  const shape = pickWeighted(FOOTPRINTS, rnd);
+  const footprint = { name: shape.name, inside: shape.pick(rnd) };
   const cells = buildCells(footprint.inside);
   const assigned = new Array<number>(cells.length).fill(-1);
   for (let index = 0; index < cells.length; index++) {
@@ -435,11 +426,8 @@ export function generateHive(rnd: () => number): Hive {
     const [q, r] = turn(cell.q, cell.r, steps);
     return assigned[lookup.get(`${q},${r}`)!] === turnMask(assigned[i], steps);
   });
-  // Spanning a ten-cell triangle as one cycle forces the same few outlines.
-  // Favor single cycles on the larger boards, where the path can actually vary.
-  let singleLoop = mirror < 0 && !rotate && footprint.name !== 'Triangle' && densityChoice.name === 'Loop';
-  // Vary where sparse searches begin when multiple cells are equally constrained.
-  const varyOrder = singleLoop || densityChoice.name === 'Sparse';
+  const preferSimple = mirror < 0 && !rotate && footprint.name !== 'Triangle' && densityChoice.name === 'Loop';
+  const varyOrder = preferSimple || densityChoice.name === 'Sparse';
   const priority = cells.map((_, index) => varyOrder ? rnd() : index);
   const order = cells
     .map((_, index) => index)
@@ -456,13 +444,16 @@ export function generateHive(rnd: () => number): Hive {
   }
   const wantImpossible = rnd() < IMPOSSIBLE;
 
+  // Give the backtracking search one optional free end and its symmetry partners.
+  const tip = order[Math.floor(rnd() * order.length)];
+  const tipCells = new Set([tip, partner[tip], ...rotations[tip].map(image => image.index)]);
+
   const legal = (index: number): number[] => {
     const cell = cells[index];
     const options: number[] = [];
     for (let mask = 0; mask < 64; mask++) {
       if (mask & cell.outer) continue;
-      const degree = countBits(mask);
-      if (degree === 1 || (singleLoop && degree > 2)) continue;
+      if (countBits(mask) === 1 && !tipCells.has(index)) continue;
       let fits = true;
       for (let side = 0; side < 6; side++) {
         const neighbor = cell.neighbors[side];
@@ -481,7 +472,11 @@ export function generateHive(rnd: () => number): Hive {
   const search = (step: number): boolean => {
     if (!wantImpossible && !isPossible(cells, assigned)) return false;
     if (step === order.length) {
-      const formed = assigned.some((mask) => mask !== 0) && !piecesSplit(cells, assigned);
+      const rods = assigned.reduce((sum, mask) => sum + countBits(mask), 0) / 2;
+      const joints = assigned.filter(mask => mask !== 0).length;
+      // A connected planar layout has rods - joints + 1 bounded faces.
+      if (rods < MIN_RODS || rods - joints + 1 < MIN_LOOPS) return false;
+      const formed = !piecesSplit(cells, assigned);
       // The same loop can sit anywhere the footprint allows. Only a structure
       // that reaches every side of its footprint has one position.
       if ((rotate === 2 && hasRotation(1)) || (mirror >= 0 && hasRotation(2))) return false;
@@ -489,6 +484,7 @@ export function generateHive(rnd: () => number): Hive {
     }
     const at = order[step];
     let options = tilt(legal(at), densityChoice.bias, rnd);
+    if (preferSimple) options.sort((a, b) => Number(countBits(a) > 2) - Number(countBits(b) > 2));
     if (mirror >= 0) {
       const twin = partner[at];
       if (twin === at) {
@@ -524,11 +520,7 @@ export function generateHive(rnd: () => number): Hive {
       }),
     );
   for (let attempt = 0; ; attempt++) {
-    if (!search(0)) {
-      if (!singleLoop) throw new Error('hive: no structure matched the edge rules');
-      singleLoop = false;
-      continue;
-    }
+    if (!search(0)) throw new Error('hive: no structure matched the edge rules');
     if (rotate || mirror >= 0 || attempt >= 4 || !mirrored()) break;
     for (const at of order) assigned[at] = -1;
   }
@@ -552,8 +544,8 @@ export function generateHive(rnd: () => number): Hive {
   });
   // Each rod opens an edge from both ends. Measure against the full board.
   const rods = assigned.reduce((total, mask) => total + countBits(mask), 0) / 2;
-  const fill = rods / HIVE_EDGES;
-  const density = rods < 16 ? 'Sparse' : fill < 2 / 3 ? 'Medium' : 'Dense';
+  const fill = rods / (3 * RINGS * (3 * RINGS + 1));
+  const density = fill < 16 / 42 ? 'Sparse' : fill < 2 / 3 ? 'Medium' : 'Dense';
   return { footprint: footprint.name, density, tiles };
 }
 

@@ -141,7 +141,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
     const aim = (event: PointerEvent) => {
       const rect = host.getBoundingClientRect();
       if (rect.width === 0 || rect.height === 0) return;
-      hive.pointer.set(
+      hive.setPointer(
         clamp(((event.clientX - rect.left) / rect.width - 0.5) * 2, 1),
         clamp(((event.clientY - rect.top) / rect.height - 0.5) * 2, 1),
       );
@@ -176,7 +176,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
     };
     const onLeave = () => {
       cursor.set(1e5, 1e5);
-      hive.pointer.set(0, 0);
+      hive.resetPointer();
     };
     const reveal = () => {
       if (drag || showAt >= 0) return;
