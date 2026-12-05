@@ -8,6 +8,7 @@ import {
   Group,
   LineDashedMaterial,
   LineSegments,
+  Matrix4,
   Mesh,
   Plane,
   Quaternion,
@@ -20,7 +21,7 @@ import {
 } from 'three';
 import { ART_H, ART_W, TILE_H, TILE_W, hashHiveLayout, measureHive } from './hive.ts';
 import type { Tile } from './hive.ts';
-import { hiveFigureReady, makeHiveFigure } from './hiveFigure.ts';
+import { makeHiveFigure } from './hiveFigure.ts';
 import { pickCharacter } from './wanderer.ts';
 import type { Palette, VoidCount } from './style.ts';
 import { DOWN, PX, RIGHT, VIEW, makeSolidCamera, screenToWorld } from './solidView.ts';
@@ -30,7 +31,7 @@ const START_S = 0.3;
 const REACH = 6;
 const EXT = REACH + 3;
 const BLEED = 0.45;
-const FIGURE_FADE_S = 0.16;
+
 export const REST_ANGLE = 1e-4;
 
 const NEIGHBORS = [
@@ -702,6 +703,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const parts: Array<{ group: Group; lift: Vector3; rods: Rod[]; elbow: Mesh | null; hub: Mesh | null; index: number; mask: string }> = [];
   const cutRods = new Map<string, BufferGeometry>();
   const seat = pickCharacter(tiles);
+  const seatEnd = seat ? walk.neighbor(seat.index, seat.arm) : -1;
   const voidSides = tiles.map(() => new Set<number>());
   if (voidCount > 0) {
     let candidates = tiles.flatMap(({ name }, index) =>
@@ -709,8 +711,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
         const neighbor = walk.neighbor(index, side);
         const opposite = (side + 3) % 6;
         if (digit !== '1' || neighbor < 0 || tiles[neighbor].name[opposite] !== '1') return [];
-        if ((seat?.index === index && seat.arm === side) ||
-            (seat?.index === neighbor && seat.arm === opposite)) return [];
+        if (seat && (index === seat.index || neighbor === seat.index || index === seatEnd || neighbor === seatEnd)) return [];
         return [{ index, side, neighbor, opposite }];
       }),
     );
@@ -834,15 +835,21 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     }
   }
 
-  const figure = seat && makeHiveFigure(seat.name, seat.mirrored !== viewFromBelow, seat.rotation * viewSign);
+  // Temporarily hide characters while preserving each token's seeded placement.
+  const characterRendering = { enabled: false };
+  const figure = characterRendering.enabled && seat ? makeHiveFigure(seat.name, palette.finish === 'iridescent') : undefined;
   if (seat && figure) {
-    figure.group.position.copy(DIR[seat.arm]).multiplyScalar(2.5).addScaledVector(DIR[seat.normal], BEAM / 2);
-    if (seat.name === 'Gazer') figure.group.position.addScaledVector(DIR[seat.flank], BEAM / 2);
+    figure.group.position.copy(DIR[seat.arm]).multiplyScalar(4.1).addScaledVector(DIR[seat.normal], BEAM / 2);
+    const up = DIR[seat.normal];
+    const forward = DIR[seat.name === 'Gazer' ? seat.flank : seat.arm];
+    const right = up.clone().cross(forward);
+    figure.group.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(right, up, forward));
+    // Seat the hips on the beam and let the lower legs clear the lip.
+    if (seat.name === 'Gazer') figure.group.position.addScaledVector(forward, HUB - .34);
     const part = parts.find(({ index, mask }) => index === seat.index && mask[seat.arm] === '1')!;
     part.group.add(figure.group);
   }
-  let figureBuilt = true;
-  let figureFade = 1;
+
 
   const byCell = new Map(tiles.map((tile) => [`${tile.q},${tile.r}`, tile]));
   const gridPts: number[] = [];
@@ -928,15 +935,22 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   // The orbit turns about the middle of the real object and backs off to fit it.
   const rest = { position: camera.position.clone(), up: camera.up.clone() };
   const flat = groups.map((entry) => entry.group.position.clone());
-  // Keep each patterned connection at its physical relative depth in the still view.
+  // A figure can extend across the cell seam. Align its entire support exactly
+  // as we do for a stack of plates, including the depth of crossing layers.
+  const alignedSides = voidSides.map(sides => new Set(sides));
+  if (seat && seatEnd >= 0) {
+    alignedSides[seat.index].add(seat.arm);
+    alignedSides[seatEnd].add((seat.arm + 3) % 6);
+  }
   const restLift = parts.map(part => {
     const layers = tiles[part.index].layers;
-    for (const side of voidSides[part.index].keys()) {
+    for (const side of alignedSides[part.index]) {
       // Both ends must agree on the depth of the patterned rod, including
       // when either end belongs to a weave. Keep its crossing behind it.
       const layer = layers.indexOf(part.mask);
       const separation = (layer - (layers.length - 1) / 2) * BEAM * 2 * viewSign;
-      const crossingDepth = part.mask[side] === '1' ? 0 : -BEAM * 2 * viewSign;
+      const characterSupport = seat && (part.index === seat.index || part.index === seatEnd);
+      const crossingDepth = part.mask[side] === '1' ? 0 : -BEAM * 2 * (characterSupport ? 1 : viewSign);
       const localLift = -DIR[side].dot(VIEW) * REACH + crossingDepth - separation;
       // During orbit, lift the whole connection from its shared midpoint.
       const neighbor = walk.neighbor(part.index, side);
@@ -1063,12 +1077,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       plateLoopStart = undefined;
       for (const plate of plateTurns) plate.mesh.quaternion.identity();
     }
-    figureBuilt = done;
-    if (!done && figure) {
-      figureFade = 0;
-      figure.group.material.opacity = 0;
-      figure.group.visible = false;
-    }
+    if (figure) figure.group.visible = done;
     for (const part of parts) {
       const here = START_S + (landing.get(part.index) ?? 0) * STROKE_S;
       // A rounded corner is one piece, so it starts earlier and pops whole.
@@ -1093,15 +1102,9 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     }
   };
 
-  const orbit = (yaw: number, pitch: number, dt: number): number => {
+  const orbit = (yaw: number, pitch: number): number => {
     const angle = Math.hypot(yaw, pitch);
-    if (figure) {
-      const step = dt / FIGURE_FADE_S;
-      const direction = figureBuilt && angle === 0 ? 1 : -1;
-      figureFade = Math.min(1, Math.max(0, figureFade + direction * step));
-      figure.group.material.opacity = figureFade * figureFade * (3 - 2 * figureFade);
-      figure.group.visible = figureFade > 0;
-    }
+
     const t = Math.min(1, angle / 0.22);
     const amount = t * t * (3 - 2 * t);
     shared.uOrbitAmount.value = amount;
@@ -1218,6 +1221,6 @@ export function paintHiveStill(
   });
   if (!pumping) {
     pumping = true;
-    void hiveFigureReady.then(() => requestAnimationFrame(pump));
+    requestAnimationFrame(pump);
   }
 }

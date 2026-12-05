@@ -1,16 +1,14 @@
 import { hashHiveLayout, NEIGHBORS, type Tile } from './hive.ts';
 
-const SIDE_TURN = 2 * Math.PI / 3;
 const CHARACTER_SHARE = 0.08;
-// Beam digits also identify the outward face normals. Each cast shadow
-// follows the selected arm away from the joint.
+// Beam digits also identify the outward support-face normals.
 const POSES = [
-  { arm: 3, normal: 1, rotation: 0, mirrored: false }, // Top, left
-  { arm: 5, normal: 1, rotation: 0, mirrored: true }, // Top, right
-  { arm: 1, normal: 5, rotation: -SIDE_TURN, mirrored: false }, // Left face, down
-  { arm: 3, normal: 5, rotation: -SIDE_TURN, mirrored: true }, // Left face, up
-  { arm: 5, normal: 3, rotation: SIDE_TURN, mirrored: false }, // Right face, up
-  { arm: 1, normal: 3, rotation: SIDE_TURN, mirrored: true }, // Right face, down
+  { arm: 3, normal: 1 }, // Top, left
+  { arm: 5, normal: 1 }, // Top, right
+  { arm: 1, normal: 5 }, // Left face, down
+  { arm: 3, normal: 5 }, // Left face, up
+  { arm: 5, normal: 3 }, // Right face, up
+  { arm: 1, normal: 3 }, // Right face, down
 ] as const;
 
 function pickWanderer(tiles: Tile[]) {
@@ -22,7 +20,7 @@ function pickWanderer(tiles: Tile[]) {
     if (name[pose.arm] !== '1' || name[pose.normal] === '1') return [];
     const [dq, dr] = NEIGHBORS[pose.arm];
     const end = byCell.get(`${q + dq},${r + dr}`);
-    // The sprite and its shadow need the face clear at both beam joints.
+    // Keep the supporting face clear at both beam joints.
     return end?.name[pose.normal] === '1' ? [] : [{ index, ...pose }];
   }));
   if (!seats.length) return;
