@@ -467,7 +467,7 @@ const SOLID_FRAG = `
       vec3 artboard = uRight * dot(rel, uRight) + uDown * dot(rel, uDown);
       vec3 point = mix(artboard, rel, uOrbitAmount);
       // Translate the lighting rig under the cursor without shifting the grain.
-      vec3 lightOrigin = point - 24.0 * uDown * uPointer.y;
+      vec3 lightOrigin = point - 24.0 * (uDown * uPointer.y + uRight * uPointer.x * uStudioSide);
     #ifndef IRIDESCENT
     if (uStudioPastel < 0.5) {
       // Apply the studio reflection only across the rolled edge of the pastel finish.
@@ -516,8 +516,6 @@ const SOLID_FRAG = `
     vec2 screen = vec2(dot(vWorld, uRight), dot(vWorld, uDown));
     color += (grit(screen) - 0.5) * 0.012;
 
-    // A broad exposure shift across the screen also follows the visible sides in orbit.
-    color *= exp2(0.32 * uPointer.x * clamp(vScreenX * 2.0, -1.0, 1.0));
     color = mix(color, uTop, uSnap * 0.8);
     gl_FragColor = vec4(color, 1.0);
   }
