@@ -311,6 +311,7 @@ const SOLID_FRAG = `
   uniform vec3 uTop;
   uniform ivec3 uFaceOrder;
   uniform float uStudioSide;
+  uniform float uGradientPointerY;
   uniform float uStudioPastel;
   uniform vec3 uTopMid;
   uniform vec3 uTopLow;
@@ -376,7 +377,7 @@ const SOLID_FRAG = `
     #include <clipping_planes_fragment>
     vec3 n = normalize(vNormal);
     vec3 rel = vWorld - uOrigin;
-    float h = clamp(-dot(rel, uDown) / uSpan + uPointer.y * 0.7, -1.0, 1.0);
+    float h = clamp(-dot(rel, uDown) / uSpan + uGradientPointerY * 0.7, -1.0, 1.0);
     float across = clamp(dot(rel, uRight) / uSpan, -1.0, 1.0);
 
     float topF = smoothstep(0.25, 0.92, abs(n.y));
@@ -547,7 +548,6 @@ const GROUND_FRAG = `
   uniform vec3 uGrid;
   uniform vec3 uShade;
   uniform float uField;
-  uniform float uGridLight;
   uniform float uTime;
   uniform float uPx;
   uniform vec2 uArtCenter;
@@ -584,10 +584,10 @@ const GROUND_FRAG = `
 
     color = mix(color, color * mix(vec3(1.0), uShade, 0.55), smoothstep(0.3, 1.35, far) * mix(0.1, 0.55, uNight));
     color = mix(color, uTop, exp(-dot(art, art) / (330.0 * 330.0)) * mix(0.0, 0.34, uNight));
-    color = mix(color, vec3(1.0), uGridLight * swell * fade * (0.13 + uSnap * 0.2));
+    color = mix(color, vec3(1.0), swell * fade * (0.13 + uSnap * 0.2));
     vec3 ink = mix(uGrid * 0.86, uTop, uNight);
-    color = mix(color, ink, uGridLight * line * outside * (fade * mix(0.1, 0.14, uNight) + swell * 0.45));
-    color = mix(color, vec3(1.0), uGridLight * line * near * 0.75);
+    color = mix(color, ink, line * outside * (fade * mix(0.1, 0.14, uNight) + swell * 0.45));
+    color = mix(color, vec3(1.0), line * near * 0.75);
     return color;
   }
 
@@ -700,8 +700,10 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const screenRight = RIGHT.clone().multiplyScalar(viewSign);
   const pointer = new Vector2();
   // Rest the studio panels at the upper-left hover look in studio coordinates.
-  const restLight = new Vector2(-0.5, -0.9 * viewSign);
+  const restLight = palette.finish === 'iridescent' ? new Vector2() : new Vector2(-0.5, -0.9 * viewSign);
   const beamPointer = restLight.clone();
+  const restGradientY = palette.finish === 'iridescent' ? 0 : -0.3;
+  const gradientPointerY = { value: restGradientY };
   let pointerOverArtwork = false;
   const origin = screenToWorld(ART_W / 2, ART_H / 2);
   const corners = hexCorners();
@@ -786,6 +788,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
           uTop: { value: srgb(palette.top) },
           uFaceOrder: { value: palette.faceOrder ?? [0, 1, 2] },
           uStudioSide: { value: viewSign },
+          uGradientPointerY: gradientPointerY,
           uStudioPastel: studioPastel,
           uWarm: { value: srgb(palette.right) },
           uCool: { value: srgb(palette.left) },
@@ -940,7 +943,6 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       uGrid: { value: srgb(palette.grid) },
       uShade: { value: srgb(palette.shade) },
       uField: { value: 0 },
-      uGridLight: { value: palette.name === 'Midnight' ? 0.4 : 1 },
       uTime: { value: 0 },
       uPx: { value: PX },
       uArtCenter: { value: new Vector2(ART_W / 2, ART_H / 2) },
@@ -1188,16 +1190,21 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       pointerOverArtwork = true;
       pointer.set(x, y);
       beamPointer.set(x, y);
+      gradientPointerY.value = y;
     },
     togglePastelFinish() {
       if (palette.finish === 'iridescent') return;
       studioPastel.value = 1 - studioPastel.value;
-      if (!pointerOverArtwork) beamPointer.copy(studioPastel.value ? restLight : pointer);
+      if (!pointerOverArtwork) {
+        beamPointer.copy(studioPastel.value ? restLight : pointer);
+        gradientPointerY.value = studioPastel.value ? restGradientY : 0;
+      }
     },
     resetPointer() {
       pointerOverArtwork = false;
       pointer.set(0, 0);
       beamPointer.copy(palette.finish === 'iridescent' || studioPastel.value ? restLight : pointer);
+      gradientPointerY.value = studioPastel.value ? restGradientY : 0;
     },
     groups,
     bases,
