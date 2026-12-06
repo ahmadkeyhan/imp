@@ -196,6 +196,8 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
         reveal();
       } else if (event.key.toLowerCase() === 'd') {
         duskRef.current = !duskRef.current;
+      } else if (event.key.toLowerCase() === 'b' && !event.repeat) {
+        hive.togglePastelFinish();
       } else if (event.key.toLowerCase() === 'f') {
         if (document.fullscreenElement) void document.exitFullscreen();
         else void document.documentElement.requestFullscreen?.().catch(() => {});

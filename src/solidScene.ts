@@ -311,6 +311,7 @@ const SOLID_FRAG = `
   uniform vec3 uTop;
   uniform ivec3 uFaceOrder;
   uniform float uStudioSide;
+  uniform float uStudioPastel;
   uniform vec3 uTopMid;
   uniform vec3 uTopLow;
   uniform vec3 uWarm;
@@ -355,13 +356,11 @@ const SOLID_FRAG = `
     }
   #include <clipping_planes_pars_fragment>
 
-  #ifdef IRIDESCENT
     vec3 toStudioAxes(vec3 world) {
       // Top, right and left axes point toward the resting camera.
       vec3 faces = vec3(-world.y, world.x, world.z);
       return vec3(faces[uFaceOrder.y], -faces[uFaceOrder.x], faces[uFaceOrder.z]);
     }
-  #endif
 
   const float SEAM = 4.2;
 
@@ -468,23 +467,8 @@ const SOLID_FRAG = `
       vec3 point = mix(artboard, rel, uOrbitAmount);
       // Translate the lighting rig under the cursor without shifting the grain.
       vec3 lightOrigin = point - 24.0 * uDown * uPointer.y;
-    #ifdef IRIDESCENT
-      // The underside sees the opposite normals and rays. Move the entire
-      // studio rig to that side so the same panels still light the faces.
-      lightOrigin = toStudioAxes(lightOrigin * uStudioSide);
-      ray = toStudioAxes(ray * uStudioSide);
-      color = vec3(0.018, 0.020, 0.030);
-      color += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(34.0, 43.0),
-        vec3(0.24,0.43,0.84), vec3(0.94,0.62,0.77));
-      color += panel(lightOrigin, ray, vec3(-0.45,0.63,0.64), vec2(19.0, 31.0),
-        vec3(0.035,0.055,0.12), vec3(0.38,0.17,0.74));
-      color += panel(lightOrigin, ray, vec3(0.77,0.55,-0.21), vec2(19.0, 33.0),
-        vec3(0.095,0.095,0.22), vec3(0.70,0.39,0.55));
-      color += panel(lightOrigin, ray, vec3(0.2,-0.65,0.74), vec2(13.0, 63.0),
-        vec3(0.24,0.24,0.65), vec3(0.67,0.23,0.78));
-      // Filter the complete lighting sum where the bevel is narrower than a pixel.
-      color = mix(vec3(0.085,0.085,0.105), color, smoothstep(0.3 * width, 1.25 * width, edge));
-    #else
+    #ifndef IRIDESCENT
+    if (uStudioPastel < 0.5) {
       // Apply the studio reflection only across the rolled edge of the pastel finish.
       vec3 rim = pow(max(color, vec3(0.0)), vec3(1.38)) * 0.80;
       rim += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(43.0, 58.0),
@@ -493,6 +477,39 @@ const SOLID_FRAG = `
         color * 0.32, mix(color, uTop, 0.38) * 0.48);
       float coverage = clamp(0.5 + edge / width, 0.0, 1.0);
       color = mix(color, rim, bevel * coverage);
+    } else {
+    #endif
+      // The underside sees the opposite normals and rays. Move the entire
+      // studio rig to that side so the same panels still light the faces.
+      lightOrigin = toStudioAxes(lightOrigin * uStudioSide);
+      ray = toStudioAxes(ray * uStudioSide);
+    #ifdef IRIDESCENT
+      vec3 base = vec3(0.018, 0.020, 0.030);
+      vec3 keyA = vec3(0.24,0.43,0.84), keyB = vec3(0.94,0.62,0.77);
+      vec3 fillA = vec3(0.035,0.055,0.12), fillB = vec3(0.38,0.17,0.74);
+      vec3 sideA = vec3(0.095,0.095,0.22), sideB = vec3(0.70,0.39,0.55);
+      vec3 rimA = vec3(0.24,0.24,0.65), rimB = vec3(0.67,0.23,0.78);
+      vec3 edgeTone = vec3(0.085,0.085,0.105);
+    #else
+      vec3 pastel = color;
+      vec3 base = pastel * 0.72;
+      vec3 keyA = uTopLow * 0.56, keyB = uTop * 0.68;
+      vec3 fillA = uCool * 0.32, fillB = uLow * 0.60;
+      vec3 sideA = uWarm * 0.36, sideB = uBlush * 0.61;
+      vec3 rimA = uLow * 0.34, rimB = uTop * 0.48;
+      vec3 edgeTone = mix(pastel * 0.62, uShade, 0.18);
+    #endif
+      color = base;
+      color += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(34.0, 43.0), keyA, keyB);
+      color += panel(lightOrigin, ray, vec3(-0.45,0.63,0.64), vec2(19.0, 31.0), fillA, fillB);
+      color += panel(lightOrigin, ray, vec3(0.77,0.55,-0.21), vec2(19.0, 33.0), sideA, sideB);
+      color += panel(lightOrigin, ray, vec3(0.2,-0.65,0.74), vec2(13.0, 63.0), rimA, rimB);
+    #ifndef IRIDESCENT
+      color = mix(pastel, min(color, vec3(1.0)), 0.38);
+    #endif
+      color = mix(edgeTone, color, smoothstep(0.3 * width, 1.25 * width, edge));
+    #ifndef IRIDESCENT
+    }
     #endif
 
     vec2 screen = vec2(dot(vWorld, uRight), dot(vWorld, uDown));
@@ -660,6 +677,7 @@ export type SolidHive = {
   camera: ReturnType<typeof makeSolidCamera>;
   setPointer: (x: number, y: number) => void;
   resetPointer: () => void;
+  togglePastelFinish: () => void;
   groups: Array<{ group: Group }>;
   bases: Vector3[];
   dispose: () => void;
@@ -681,9 +699,10 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const viewSign = viewFromBelow ? -1 : 1;
   const screenRight = RIGHT.clone().multiplyScalar(viewSign);
   const pointer = new Vector2();
-  // Rest the Midnight panels at the upper-left hover look in studio coordinates.
-  const restLight = palette.finish === 'iridescent' ? new Vector2(-0.5, -0.9 * viewSign) : new Vector2();
+  // Rest the studio panels at the upper-left hover look in studio coordinates.
+  const restLight = new Vector2(-0.5, -0.9 * viewSign);
   const beamPointer = restLight.clone();
+  let pointerOverArtwork = false;
   const origin = screenToWorld(ART_W / 2, ART_H / 2);
   const corners = hexCorners();
   const jointGeo = new BoxGeometry(BEAM, BEAM, BEAM);
@@ -738,6 +757,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     uOrbitAmount: { value: 0 },
   };
   const beamDefines = palette.finish === 'iridescent' ? { IRIDESCENT: 1 } : {};
+  const studioPastel = { value: 1 };
 
   for (let index = 0; index < tiles.length; index++) {
     const tile = tiles[index];
@@ -766,6 +786,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
           uTop: { value: srgb(palette.top) },
           uFaceOrder: { value: palette.faceOrder ?? [0, 1, 2] },
           uStudioSide: { value: viewSign },
+          uStudioPastel: studioPastel,
           uWarm: { value: srgb(palette.right) },
           uCool: { value: srgb(palette.left) },
           uLow: { value: srgb(palette.low) },
@@ -1164,12 +1185,19 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     tease: new Vector2(walk.tease.x, walk.tease.y * viewSign),
     camera,
     setPointer(x, y) {
+      pointerOverArtwork = true;
       pointer.set(x, y);
       beamPointer.set(x, y);
     },
+    togglePastelFinish() {
+      if (palette.finish === 'iridescent') return;
+      studioPastel.value = 1 - studioPastel.value;
+      if (!pointerOverArtwork) beamPointer.copy(studioPastel.value ? restLight : pointer);
+    },
     resetPointer() {
+      pointerOverArtwork = false;
       pointer.set(0, 0);
-      beamPointer.copy(restLight);
+      beamPointer.copy(palette.finish === 'iridescent' || studioPastel.value ? restLight : pointer);
     },
     groups,
     bases,
