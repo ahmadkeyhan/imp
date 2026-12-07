@@ -4,7 +4,8 @@ import { Vector2, WebGLRenderer, SRGBColorSpace } from 'three';
 import { ART_H, ART_W, type Tile } from './hive.ts';
 import type { Palette, VoidCount } from './style.ts';
 import { buildHive, REST_ANGLE } from './solidScene.ts';
-import { frameScale } from './solidView.ts';
+import { ease, frameScale, FULL_REVEAL_HOLD, revealTurn } from './solidView.ts';
+import type { createTokenGif } from './tokenGif.ts';
 
 const MAX_YAW = 1.25;
 const MAX_PITCH = 0.85;
@@ -13,10 +14,6 @@ const ORBIT_FLASH_MIN_ANGLE = 0.015;
 const SETTLE_SPEED = 0.12;
 
 const clamp = (v: number, limit: number) => Math.min(limit, Math.max(-limit, v));
-const ease = (u: number) => {
-  const t = Math.min(1, Math.max(0, u));
-  return t * t * (3 - 2 * t);
-};
 
 export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFromBelow = false, width, height, animate = false, style }: {
   tiles: Tile[];
@@ -70,6 +67,15 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
     let snapAt = -10;
     let last = performance.now();
     let frame = 0;
+    let disposed = false;
+    let loadingGif = false;
+    let recording: {
+      gif: ReturnType<typeof createTokenGif>;
+      start: number;
+      frame: number;
+      frameCount: number;
+      frameMs: number;
+    } | undefined;
 
     const draw = (now: number) => {
       const elapsed = now - born;
@@ -85,9 +91,9 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
       if (showAt >= 0 && !drag) {
         const u = time - showAt;
         const teasing = showSize < 0.5;
-        const hold = teasing ? 0.15 : 1.8;
+        const hold = teasing ? 0.15 : FULL_REVEAL_HOLD;
         const remaining = 2.6 + hold - u;
-        const turn = ease(u / 1.4) * (1 - ease((u - 1.4 - hold) / 1.2)) * showSize;
+        const turn = revealTurn(u, hold) * showSize;
         yaw = (teasing ? hive.tease.x : 0.8) * turn;
         pitch = (teasing ? hive.tease.y : -0.38) * turn;
         if (teasing && Math.hypot(yaw, pitch) <= REST_ANGLE) yaw = pitch = 0;
@@ -109,7 +115,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
         snapAt = time;
       }
 
-      const building = animate && !calm && !buildRef.current.done;
+      const building = animate && (!calm || recording !== undefined) && !buildRef.current.done;
       const buildAt = (elapsed - buildRef.current.from) / 1000;
       // A hand on the piece ends the build at once: the view that opens needs it whole.
       if (building && (drag || yaw || pitch)) {
@@ -126,8 +132,8 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
       }
       if (animate) {
         hive.tick({
-          time: calm ? 0 : time,
-          field: ease((time - 0.5) / 2.2) * (1 - amount * 0.65),
+          time: calm && !recording ? 0 : time,
+          field: recording ? 0 : ease((time - 0.5) / 2.2) * (1 - amount * 0.65),
           night: (nightRef.current += ((duskRef.current ? 1 : 0) - nightRef.current) * Math.min(1, dt * 4)),
           snap: Math.exp(-(time - snapAt) * 4.5),
           cursor,
@@ -161,7 +167,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
       drag = { x: event.clientX, y: event.clientY };
     };
     const onDown = (event: PointerEvent) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || recording) return;
       aim(event);
       drag = { x: event.clientX, y: event.clientY };
       showAt = -1;
@@ -179,26 +185,47 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
       hive.resetPointer();
     };
     const reveal = () => {
-      if (drag || showAt >= 0) return;
+      if (drag || showAt >= 0 || recording) return;
       teased = true;
       showSize = 1;
       showAt = (performance.now() - born) / 1000;
     };
     const onKey = (event: KeyboardEvent) => {
-      if (event.key.toLowerCase() === 'r') {
+      const key = event.key.toLowerCase();
+      if (key === 's') {
+        if (event.repeat || event.ctrlKey || event.metaKey || event.altKey || loadingGif || recording || drag) return;
+        event.preventDefault();
+        loadingGif = true;
+        void import('./tokenGif.ts')
+          .then(({ createTokenGif, GIF_FRAME_COUNT, GIF_FRAME_MS }) => {
+            if (disposed || drag) return;
+            const gif = createTokenGif(renderer.domElement, palette.background);
+            const start = performance.now();
+            recording = { gif, start, frame: 0, frameCount: GIF_FRAME_COUNT, frameMs: GIF_FRAME_MS };
+            buildRef.current = { from: start - born, done: false };
+            yaw = pitch = vYaw = vPitch = 0;
+            orbitMoved = false;
+            snapAt = -10;
+            teased = true;
+            showSize = 1;
+            showAt = (start - born) / 1000 + hive.buildTime + 0.6;
+          })
+          .catch((error: unknown) => console.error('Could not record token GIF', error))
+          .finally(() => { loadingGif = false; });
+      } else if (key === 'r') {
         // Build it again.
-        if (!drag && !yaw && !pitch && showAt < 0) {
+        if (!recording && !drag && !yaw && !pitch && showAt < 0) {
           teased = true;
           buildRef.current = { from: performance.now() - born, done: false };
         }
       } else if (event.code === 'Space') {
         event.preventDefault();
         reveal();
-      } else if (event.key.toLowerCase() === 'd') {
+      } else if (key === 'd') {
         duskRef.current = !duskRef.current;
-      } else if (event.key.toLowerCase() === 'b' && !event.repeat) {
+      } else if (key === 'b' && !event.repeat) {
         hive.togglePastelFinish();
-      } else if (event.key.toLowerCase() === 'f') {
+      } else if (key === 'f') {
         if (document.fullscreenElement) void document.exitFullscreen();
         else void document.documentElement.requestFullscreen?.().catch(() => {});
       }
@@ -216,7 +243,25 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
       host.addEventListener('dblclick', reveal);
       window.addEventListener('keydown', onKey);
       const loop = (now: number) => {
-        draw(now);
+        if (recording) {
+          const sampleAt = recording.start + recording.frame * recording.frameMs;
+          if (now >= sampleAt) {
+            try {
+              draw(sampleAt);
+              recording.gif.captureFrame();
+              recording.frame++;
+              if (recording.frame === recording.frameCount) {
+                recording.gif.download();
+                recording = undefined;
+              }
+            } catch (error) {
+              recording = undefined;
+              console.error('Could not record token GIF', error);
+            }
+          }
+        } else {
+          draw(now);
+        }
         frame = requestAnimationFrame(loop);
       };
       frame = requestAnimationFrame(loop);
@@ -225,6 +270,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
     }
 
     return () => {
+      disposed = true;
       if (frame) cancelAnimationFrame(frame);
       host.removeEventListener('pointermove', onMove);
       host.removeEventListener('pointerdown', onDown);

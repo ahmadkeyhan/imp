@@ -7,6 +7,16 @@ import { ART_H, ART_W, TILE_W } from './hive.ts';
 // One world unit covers PX artboard pixels.
 
 const REACH = 6;
+export const FULL_REVEAL_HOLD = 1.8;
+
+export function ease(u: number): number {
+  const t = Math.min(1, Math.max(0, u));
+  return t * t * (3 - 2 * t);
+}
+
+export function revealTurn(seconds: number, hold: number): number {
+  return ease(seconds / 1.4) * (1 - ease((seconds - 1.4 - hold) / 1.2));
+}
 const HX = (TILE_W / 2) * 0.75 / REACH;
 
 export const PX = HX * Math.SQRT2;
