@@ -5,7 +5,7 @@ import type { Tile } from './hive.ts';
 import type { Ink } from './ink.ts';
 import { buildHive, REST_ANGLE } from './solidScene.ts';
 import type { InkMapping } from './solidScene.ts';
-import { ease, frameScale, FULL_REVEAL_HOLD, revealTurn } from './solidView.ts';
+import { frameScale, FULL_REVEAL_HOLD, revealTurn } from './solidView.ts';
 import type { createTokenGif } from './tokenGif.ts';
 
 const MAX_YAW = 1.25;
@@ -24,7 +24,7 @@ export function HiveThree({ tiles, ink, round = false, viewFromBelow = false, wi
   viewFromBelow?: boolean;
   width: number;
   height: number;
-  /** The live piece: rise, light, comb and orbit. Off for capture. */
+  /** Enable live ink, assembly and orbit. */
   animate?: boolean;
   inkMapping?: InkMapping;
   style?: CSSProperties;
@@ -122,7 +122,7 @@ export function HiveThree({ tiles, ink, round = false, viewFromBelow = false, wi
         hive.assemble(hive.buildTime);
         buildRef.current.done = true;
       }
-      const amount = hive.orbit(yaw, pitch, dt);
+      hive.orbit(yaw, pitch, dt);
       if (building && !buildRef.current.done) {
         hive.assemble(buildAt);
         if (buildAt >= hive.buildTime) {
@@ -133,7 +133,6 @@ export function HiveThree({ tiles, ink, round = false, viewFromBelow = false, wi
       if (animate) {
         hive.tick({
           time: recording ? (now - recording.start) / 1000 : calm ? 0 : time,
-          field: recording ? 0 : ease((time - 0.5) / 2.2) * (1 - amount * 0.65),
           night: (nightRef.current += ((duskRef.current ? 1 : 0) - nightRef.current) * Math.min(1, dt * 4)),
           snap: Math.exp(-(time - snapAt) * 4.5),
         });

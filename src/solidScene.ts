@@ -2,12 +2,9 @@ import {
   BoxGeometry,
   BackSide,
   BufferGeometry,
-  Color,
   DoubleSide,
   Float32BufferAttribute,
   Group,
-  LineDashedMaterial,
-  LineSegments,
   Mesh,
   Plane,
   Quaternion,
@@ -70,8 +67,6 @@ function hexCorners(): Array<[number, number]> {
 const BEAM = 3.4;
 const HUB = BEAM / 2;
 const OUTER = BEAM + 0;
-// The dashed hex board under the beams. 0 hides it.
-const GRID = 0;
 const INNER = OUTER - BEAM;
 const BEND = (OUTER + INNER) / 2;
 const BEND_STEPS = 8;
@@ -461,50 +456,11 @@ const GROUND_FRAG = `
   uniform vec3 uOrigin;
   uniform vec3 uRight;
   uniform vec3 uDown;
+  uniform float uPx;
   uniform float uSpan;
   uniform vec3 uBg;
-  uniform vec3 uTop;
-  uniform vec3 uGrid;
-  uniform vec3 uShade;
-  uniform float uField;
-  uniform float uTime;
-  uniform float uPx;
-  uniform vec2 uArtCenter;
-  uniform float uSnap;
   uniform float uNight;
-
-  // The board does not stop at the hive: the same flat-top hexes, to every edge.
-  vec3 comb(vec3 color) {
-    vec2 art = vec2(dot(vWorld, uRight), dot(vWorld, uDown)) * uPx - uArtCenter;
-    float tileH = 160.0 * 0.8660254;
-    float fq = art.x / 120.0;
-    float fr = art.y / tileH - fq * 0.5;
-    vec3 cube = vec3(fq, fr, -fq - fr);
-    vec3 round3 = floor(cube + 0.5);
-    vec3 diff = abs(round3 - cube);
-    if (diff.x > diff.y && diff.x > diff.z) round3.x = -round3.y - round3.z;
-    else if (diff.y > diff.z) round3.y = -round3.x - round3.z;
-    else round3.z = -round3.x - round3.y;
-    vec2 d = art - vec2(round3.x * 120.0, (round3.y + round3.x * 0.5) * tileH);
-    float reach = max(abs(d.y), max(abs(d.y * 0.5 + d.x * 0.8660254), abs(d.y * 0.5 - d.x * 0.8660254)));
-    float edge = tileH * 0.5 - reach;
-    float aa = max(fwidth(art.x), 0.001);
-    float line = 1.0 - smoothstep(aa * 0.4, aa * 1.6, edge);
-
-    float ring = max(abs(round3.x), max(abs(round3.y), abs(round3.z)));
-    float outside = smoothstep(2.0, 3.0, ring);
-    float far = length(art) / 1000.0;
-    float fade = 1.0 - smoothstep(0.25, 1.05, far);
-    float front = mod(uTime * 0.6, 22.0);
-    float swell = exp(-pow(ring - front, 2.0) * 1.6) * outside;
-
-    color = mix(color, color * mix(vec3(1.0), uShade, 0.55), smoothstep(0.3, 1.35, far) * mix(0.1, 0.55, uNight));
-    color = mix(color, uTop, exp(-dot(art, art) / (330.0 * 330.0)) * mix(0.0, 0.34, uNight));
-    color = mix(color, vec3(1.0), swell * fade * (0.13 + uSnap * 0.2));
-    vec3 ink = mix(uGrid * 0.86, uTop, uNight);
-    color = mix(color, ink, line * outside * (fade * mix(0.1, 0.14, uNight) + swell * 0.45));
-    return color;
-  }
+  ${INK_GLSL}
 
   void main() {
     vec3 rel = vWorld - uOrigin;
@@ -515,11 +471,11 @@ const GROUND_FRAG = `
       vec3 dusk = mix(vec3(0.075, 0.066, 0.13), vec3(0.19, 0.15, 0.25), halo);
       color = mix(color, dusk, uNight);
     }
-    if (uField > 0.0) {
-      vec3 lit = comb(color);
-      // The same comb, with its light and shade turned down after dusk.
-      color = mix(color, lit, uField * mix(1.0, 0.3, uNight));
-    }
+    vec2 paperUV = vec2(dot(rel, uRight), dot(rel, uDown)) * (0.76 * uPx / uInkArtWidth);
+    vec3 ink = printInk(paperUV);
+    float lightness = max(color.r, max(color.g, color.b));
+    float strength = mix(0.14, 0.27, smoothstep(0.10, 0.65, lightness));
+    color = mix(color, ink, strength);
     gl_FragColor = vec4(color, 1.0);
   }
 `;
@@ -594,8 +550,8 @@ export type SolidHive = {
   buildTime: number;
   /** Turn the camera off the one view where the frame closes. 0, 0 is that view. */
   orbit: (yaw: number, pitch: number, dt: number) => number;
-  /** Move the comb and the snap flash. Never called for stills. */
-  tick: (live: { time: number; field: number; snap: number; night: number }) => void;
+  /** Update the ink, snap flash and dusk. Never called for stills. */
+  tick: (live: { time: number; snap: number; night: number }) => void;
 };
 
 type Rod = { mesh: Mesh; axis: 0 | 1 | 2; sign: number; side: number };
@@ -735,39 +691,6 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
     }
   }
 
-  const byCell = new Map(tiles.map((tile) => [`${tile.q},${tile.r}`, tile]));
-  const gridPts: number[] = [];
-  for (const tile of tiles) {
-    const cx = tile.x + TILE_W / 2;
-    const cy = tile.y + TILE_H / 2;
-    for (let edge = 0; edge < 6; edge++) {
-      const digit = EDGE_DIGIT[edge];
-      const [dq, dr] = NEIGHBORS[digit];
-      const neighbor = byCell.get(`${tile.q + dq},${tile.r + dr}`);
-      if (neighbor && (tile.q > neighbor.q || (tile.q === neighbor.q && tile.r > neighbor.r))) continue;
-      const [x0, y0] = corners[edge];
-      const [x1, y1] = corners[(edge + 1) % 6];
-      // Behind every beam. A shallow offset leaves the dashes on the receding faces.
-      const p0 = screenToWorld(cx + x0, cy + y0).addScaledVector(VIEW, -7 * viewSign);
-      const p1 = screenToWorld(cx + x1, cy + y1).addScaledVector(VIEW, -7 * viewSign);
-      gridPts.push(p0.x, p0.y, p0.z, p1.x, p1.y, p1.z);
-    }
-  }
-  const gridGeo = new BufferGeometry();
-  gridGeo.setAttribute('position', new Float32BufferAttribute(gridPts, 3));
-  const gridMat = new LineDashedMaterial({
-    color: new Color(ink.grid),
-    transparent: true,
-    opacity: GRID,
-    dashSize: 7 / PX,
-    gapSize: 6 / PX,
-  });
-  const grid = new LineSegments(gridGeo, gridMat);
-  grid.computeLineDistances();
-  // Hidden outright: even transparent dashes would still write depth.
-  grid.visible = GRID > 0;
-  scene.add(grid);
-
   const camRight = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
   const camDown = new Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
   const camBack = new Vector3().setFromMatrixColumn(camera.matrixWorld, 2);
@@ -785,21 +708,17 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
   const groundMat = new ShaderMaterial({
     uniforms: {
       uOrigin: { value: origin },
-      uRight: { value: RIGHT },
+      uRight: { value: screenRight },
       uDown: { value: DOWN },
+      uPx: { value: PX },
+      uInkArtWidth: { value: ART_W },
+      ...print.uniforms,
       uSpan: { value: viewH / PX / 2 },
       uBg: { value: srgb(ink.background) },
-      uTop: { value: srgb(ink.highlight) },
       uRest: { value: camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse) },
-      uGrid: { value: srgb(ink.grid) },
-      uShade: { value: srgb(ink.shade) },
-      uField: { value: 0 },
-      uTime: { value: 0 },
-      uPx: { value: PX },
-      uArtCenter: { value: new Vector2(ART_W / 2, ART_H / 2) },
-      uSnap: shared.uSnap,
       uNight: { value: 0 },
     },
+    defines: { INK_BACKDROP: 1 },
     vertexShader: GROUND_VERT,
     fragmentShader: GROUND_FRAG,
     side: DoubleSide,
@@ -985,7 +904,6 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
     camera.lookAt(pivot);
     camera.zoom = 1 + (fit - 1) * amount;
     camera.updateProjectionMatrix();
-    gridMat.opacity = GRID * (1 - amount);
     return amount;
   };
 
@@ -993,8 +911,6 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
     print.setTime(live.time);
     shared.uSnap.value = live.snap;
     groundMat.uniforms.uNight.value = live.night;
-    groundMat.uniforms.uField.value = live.field;
-    groundMat.uniforms.uTime.value = live.time;
   };
 
   return {
@@ -1017,8 +933,6 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
       for (const elbow of elbows.values()) elbow.dispose();
       for (const rod of cutRods.values()) rod.dispose();
       for (const geometry of unwrappedGeometries.values()) geometry.dispose();
-      gridGeo.dispose();
-      gridMat.dispose();
       groundGeo.dispose();
       groundMat.dispose();
       for (const material of [...materials, ...cuts]) material.dispose();

@@ -44,7 +44,7 @@ Style is rolled after the structure, from the same RNG (`pickStyle`):
 
 Orthographic camera in `src/solidView.ts`. View `(1, -1, 1)`. Screen right `(1, 0, -1)`. Screen down `(1, 2, 1)`. `PX` is about 14.14 art pixels per world unit (`TILE_W = 160`, reach 6).
 
-Artboard is 640 by `800 * sin(60°)`. The hive sits inside the window with 6% padding (`frameScale`). The rest of the view is a ground plane in the scene, not a CSS fill. Ground has no grit.
+Artboard is 640 by `800 * sin(60°)`. The hive sits inside the window with 6% padding (`frameScale`). The ground is a plane in the scene that uses ink from the same seed at lower contrast.
 
 `top` is less than `bottom` on the camera, so camera-up points down the artboard. That flip reverses winding. The beam material uses `side: BackSide` so a normal outward mesh still shows. Do not "fix" the winding without flipping the camera back.
 
@@ -58,9 +58,9 @@ Joints:
 
 The beam shader adapts the [Propagande ink pipeline](https://tympanus.net/codrops/2026/12/03/procedural-organic-texture/) to the existing WebGL renderer. It softens the warped Voronoi field before adding detail. Ink depth fills eased straight and curved hatching, while a separate mask controls the paper grain. A seeded hash breaks up the strokes and dithers the blend between engraving and stipple before the tone samples the gradient map. Capture and contact-sheet renders use time zero. Live prints drift slowly, with reduced motion holding the print still.
 
-The print maps each beam face in its own plane by undoing foreshortening from the resting camera. Each face orientation gets a seeded placement of the same ink. Rounded elbows blend those placements as the surface normal turns. At a hidden cut, the two halves share the same face coordinates despite the depth gap. The exposed cut cap has its own planar coordinates. Fixed studio reflections use the resting projection until the orbit introduces depth. The ground stays flat in stills.
+The print maps each beam face in its own plane by undoing foreshortening from the resting camera. Each face orientation gets a seeded placement of the same ink. Rounded elbows blend those placements as the surface normal turns. At a hidden cut, the two halves share the same face coordinates despite the depth gap. The exposed cut cap has its own planar coordinates. Fixed studio reflections use the resting projection until the orbit introduces depth.
 
-The dashed hex grid is off (`GRID = 0`). The live view draws the piece in; stills are whole.
+The live view draws the piece in. Stills show the complete piece.
 
 `HiveMark.tsx` is the earlier 2D line drawing. It is not mounted. `App.tsx` leaves it commented out.
 
@@ -68,12 +68,11 @@ The dashed hex grid is off (`GRID = 0`). The live view draws the piece in; still
 
 - The reveal, called One line (`assemble` in `src/solidScene.ts`): the piece is sketched one beam at a time. The walk is depth first from the first joint in build order, and goes back to start each new branch. Every beam is drawn once, at most 0.26 s each, with all strokes inside 3.2 s. A joint pops with a small overshoot when the line first reaches it; rounded corners pop whole. The snap flash fires when it is complete. `R` replays it. A drag completes it at once. Reduced motion skips it. Chosen from nine; the others were removed on purpose.
 
-- Comb: the same hex board continues to every edge, drawn in the ground shader. A slow swell travels outward.
 - No walking light on the beams. It was removed on purpose.
 - Orbit: drag to leave the `(1, -1, 1)` view. Joints move to their walked 3D positions. The angled faces remain part of the rods as impossible joins open. On release, the camera springs back and plays the reveal's snap flash once it settles.
 - Space or double-click plays the reveal. One small turn plays by itself after 7 s, as the only hint.
 - `D` or `?dusk=1`: dark ground. `B` toggles studio reflections. `F` enters or leaves fullscreen.
-- Reduced motion: no swell or unprompted turn. Drag still works.
+- Reduced motion: no ink drift or unprompted turn. Drag still works.
 - With `?c=true` all of this is off. No random numbers were added, so seeds give the same pieces.
 
 ## Bootloader and seeds
@@ -95,7 +94,7 @@ The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch, paints thumbn
 | `src/features.ts` | Trait record for the bootloader and the sheet |
 | `src/solidView.ts` | Camera, screen axes, pixels per world unit |
 | `src/ink.ts` | Seeded ink settings, gradient map and print shader |
-| `src/solidScene.ts` | Beam and elbow meshes, seam-safe lighting, ground, grid, stills |
+| `src/solidScene.ts` | Beam and elbow meshes, seam-safe lighting, ground, stills |
 | `src/HiveThree.tsx` | Canvas, build and orbit timing |
 | `src/App.tsx` | Boot, generate, publish features, mount the view |
 | `src/HiveMark.tsx` | Unused 2D mark |
