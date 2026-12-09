@@ -8,7 +8,6 @@ import {
   Group,
   LineDashedMaterial,
   LineSegments,
-  Matrix4,
   Mesh,
   Plane,
   Quaternion,
@@ -19,11 +18,9 @@ import {
   WebGLRenderer,
   SRGBColorSpace,
 } from 'three';
-import { ART_H, ART_W, TILE_H, TILE_W, hashHiveLayout, measureHive } from './hive.ts';
+import { ART_H, ART_W, TILE_H, TILE_W, measureHive } from './hive.ts';
 import type { Tile } from './hive.ts';
-import { makeHiveFigure } from './hiveFigure.ts';
-import { pickCharacter } from './wanderer.ts';
-import type { Palette, VoidCount } from './style.ts';
+import type { Palette } from './style.ts';
 import { DOWN, PX, RIGHT, VIEW, makeSolidCamera, screenToWorld } from './solidView.ts';
 
 // The first joint pops this long after the page is ready.
@@ -70,17 +67,6 @@ function hexCorners(): Array<[number, number]> {
 // Round corner: inner radius is the outer radius minus the beam width.
 const BEAM = 3.4;
 const HUB = BEAM / 2;
-const SLOT_WIDTH = (2 * REACH - BEAM) / 13;
-
-type RodSegment = { from: number; to: number };
-
-function rodSegments(): RodSegment[] {
-  // Each endpoint owns three plates up to the midpoint of the connection.
-  return Array.from({ length: 3 }, (_, index) => {
-    const slot = 2 * index + 1;
-    return { from: HUB + slot * SLOT_WIDTH, to: HUB + (slot + 1) * SLOT_WIDTH };
-  });
-}
 const OUTER = BEAM + 0;
 // The dashed hex board under the beams. 0 hides it.
 const GRID = 0;
@@ -125,11 +111,11 @@ function axesFor(u: Vector3): { n: Vector3; b: Vector3 } {
   return { n, b };
 }
 
-function addVert(bucket: Bucket, p: Vector3, normal: Vector3, s: number, t: number, sectionKind = 1): number {
+function addVert(bucket: Bucket, p: Vector3, normal: Vector3, s: number, t: number): number {
   const index = bucket.pos.length / 3;
   bucket.pos.push(p.x, p.y, p.z);
   bucket.nrm.push(normal.x, normal.y, normal.z);
-  bucket.section.push(s, t, sectionKind);
+  bucket.section.push(s, t, 1);
   return index;
 }
 
@@ -147,10 +133,8 @@ function triOut(bucket: Bucket, ia: number, ib: number, ic: number, out: Vector3
   else bucket.idx.push(ia, ib, ic);
 }
 
-function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[], cap0: boolean, cap1: boolean, endNormal?: Vector3, elbowCut: -1 | 0 | 1 = 0) {
+function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[], endNormal?: Vector3) {
   const rings: number[][] = [];
-  const exposedEnd = elbowCut === -1 ? frames[0] : elbowCut === 1 ? frames[frames.length - 1] : undefined;
-  const endAxis = exposedEnd && new Vector3().crossVectors(exposedEnd.n, exposedEnd.b);
   for (const frame of frames) {
     const ring: number[] = [];
     const cut = frame === frames[frames.length - 1] ? endNormal : undefined;
@@ -159,10 +143,7 @@ function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[],
       const p = frame.p.clone().addScaledVector(frame.n, pt.a).addScaledVector(frame.b, pt.b);
       if (cut && axis) p.addScaledVector(axis, (cut.dot(frame.p) - cut.dot(p)) / cut.dot(axis));
       const normal = frame.n.clone().multiplyScalar(pt.na).addScaledVector(frame.b, pt.nb).normalize();
-      const rim = exposedEnd && endAxis
-        ? Math.max(0, 1 - Math.abs(p.dot(endAxis) - exposedEnd.p.dot(endAxis)) / HUB)
-        : 0;
-      ring.push(addVert(bucket, p, normal, (pt.na === 0 ? pt.a : pt.b) / HUB, rim, 1));
+      ring.push(addVert(bucket, p, normal, (pt.na === 0 ? pt.a : pt.b) / HUB, 0));
     }
     rings.push(ring);
   }
@@ -175,21 +156,17 @@ function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[],
       triOut(bucket, rings[i][j1], rings[i + 1][j1], rings[i + 1][j], out);
     }
   }
-  const cap = (frame: SweepFrame, ring: number[], outward: Vector3) => {
-    const center = addVert(bucket, frame.p, outward, 0, 0, elbowCut ? 4 : 1);
-    const rim = ring.map((vi, i) => {
-      const p = new Vector3().fromArray(bucket.pos, vi * 3);
-      return addVert(bucket, p, outward, prof[i].a / HUB, prof[i].b / HUB, elbowCut ? 4 : 1);
-    });
-    for (let j = 0; j < count; j++) triOut(bucket, center, rim[j], rim[(j + 1) % count], outward);
-  };
-  const first = frames[0];
+  if (!endNormal) return;
   const last = frames[frames.length - 1];
-  if (cap0) cap(first, rings[0], new Vector3().crossVectors(first.b, first.n).normalize());
-  if (cap1) cap(last, rings[rings.length - 1], endNormal ?? new Vector3().crossVectors(last.n, last.b).normalize());
+  const center = addVert(bucket, last.p, endNormal, 0, 0);
+  const rim = rings[rings.length - 1].map((vi, i) => {
+    const p = new Vector3().fromArray(bucket.pos, vi * 3);
+    return addVert(bucket, p, endNormal, prof[i].a / HUB, prof[i].b / HUB);
+  });
+  for (let j = 0; j < count; j++) triOut(bucket, center, rim[j], rim[(j + 1) % count], endNormal);
 }
 
-function appendElbow(bucket: Bucket, prof: ProfilePoint[], u: Vector3, v: Vector3, cut: -1 | 0 | 1) {
+function appendElbow(bucket: Bucket, prof: ProfilePoint[], u: Vector3, v: Vector3) {
   const binormal = new Vector3().crossVectors(u, v).normalize();
   const center = new Vector3().addScaledVector(u, BEND).addScaledVector(v, BEND);
   const frames: SweepFrame[] = [];
@@ -203,11 +180,7 @@ function appendElbow(bucket: Bucket, prof: ProfilePoint[], u: Vector3, v: Vector
       b: binormal.clone(),
     });
   }
-  if (cut !== 0) {
-    const end = cut === -1 ? frames[0] : frames[frames.length - 1];
-    end.p.addScaledVector(cut === -1 ? u : v, HUB - BEND);
-  }
-  appendSweep(bucket, prof, frames, cut === -1, cut === 1, undefined, cut);
+  appendSweep(bucket, prof, frames);
 }
 
 // Two perpendicular arms. Straights and joints of three or more stay a sharp miter.
@@ -218,7 +191,7 @@ function elbowArms(open: boolean[]): [number, number] | null {
   return [arms[0], arms[1]];
 }
 
-function buildElbow(arms: [number, number], patterns: Set<number>): BufferGeometry {
+function buildElbow(arms: [number, number]): BufferGeometry {
   const prof = beamProfile();
   const bucket: Bucket = { pos: [], nrm: [], section: [], idx: [] };
   for (const i of arms) {
@@ -226,21 +199,20 @@ function buildElbow(arms: [number, number], patterns: Set<number>): BufferGeomet
     const { n, b } = axesFor(u);
     const frame = (reach: number) => ({ p: u.clone().multiplyScalar(reach), n, b });
 
-    if (!patterns.has(i)) appendSweep(bucket, prof, [frame(BEND), frame(REACH)], false, true, CUT_NORMAL[i]);
+    appendSweep(bucket, prof, [frame(BEND), frame(REACH)], CUT_NORMAL[i]);
   }
-  const cut = patterns.has(arms[0]) ? -1 : patterns.has(arms[1]) ? 1 : 0;
-  appendElbow(bucket, prof, DIR[arms[0]], DIR[arms[1]], cut);
+  appendElbow(bucket, prof, DIR[arms[0]], DIR[arms[1]]);
   return sweepGeometry(bucket);
 }
 
-function buildCutRod(side: number, segment?: RodSegment): BufferGeometry {
+function buildCutRod(side: number): BufferGeometry {
   const axis = DIR[side];
   const { n, b } = axesFor(axis);
   const bucket: Bucket = { pos: [], nrm: [], section: [], idx: [] };
   appendSweep(bucket, beamProfile(), [
-    { p: axis.clone().multiplyScalar(segment?.from ?? HUB), n, b },
-    { p: axis.clone().multiplyScalar(segment?.to ?? REACH), n, b },
-  ], !!segment && segment.from > HUB, true, segment ? undefined : CUT_NORMAL[side]);
+    { p: axis.clone().multiplyScalar(HUB), n, b },
+    { p: axis.clone().multiplyScalar(REACH), n, b },
+  ], CUT_NORMAL[side]);
   return sweepGeometry(bucket);
 }
 
@@ -307,11 +279,11 @@ const SOLID_FRAG = `
   uniform vec3 uRight;
   uniform vec3 uDown;
   uniform float uSpan;
-  uniform vec2 uPointer;
+  uniform vec2 uLightPosition;
   uniform vec3 uTop;
   uniform ivec3 uFaceOrder;
   uniform float uStudioSide;
-  uniform float uGradientPointerY;
+  uniform float uGradientOffset;
   uniform float uStudioPastel;
   uniform vec3 uTopMid;
   uniform vec3 uTopLow;
@@ -329,8 +301,6 @@ const SOLID_FRAG = `
   uniform float uHalf;
     uniform vec3 uView;
     uniform bool uAssembled;
-    uniform vec3 uGapNeg;
-    uniform vec3 uGapPos;
     uniform float uOrbitAmount;
 
     // Intersect the reflected ray with a finite rectangular studio light.
@@ -377,7 +347,7 @@ const SOLID_FRAG = `
     #include <clipping_planes_fragment>
     vec3 n = normalize(vNormal);
     vec3 rel = vWorld - uOrigin;
-    float h = clamp(-dot(rel, uDown) / uSpan + uGradientPointerY * 0.7, -1.0, 1.0);
+    float h = clamp(-dot(rel, uDown) / uSpan + uGradientOffset, -1.0, 1.0);
     float across = clamp(dot(rel, uRight) / uSpan, -1.0, 1.0);
 
     float topF = smoothstep(0.25, 0.92, abs(n.y));
@@ -434,12 +404,6 @@ const SOLID_FRAG = `
           offset.y < 0.0 ? uHasNeg[1] : uHasPos[1],
           offset.z < 0.0 ? uHasNeg[2] : uHasPos[2]
         );
-        // A flush void exposes the hub face that this arm normally continues.
-        arms *= 1.0 - vec3(
-          offset.x < 0.0 ? uGapNeg.x : uGapPos.x,
-          offset.y < 0.0 ? uGapNeg.y : uGapPos.y,
-          offset.z < 0.0 ? uGapNeg.z : uGapPos.z
-        );
         // A connected hub face is internal once the rods have finished growing.
         if (vBeamSection.z < -0.5 && uAssembled && dot(abs(n), arms) > 0.99) discard;
         edge = facing == 0 ? jointEdge(offset.yz, arms.yz)
@@ -447,8 +411,6 @@ const SOLID_FRAG = `
                            : jointEdge(offset.xy, arms.xy);
       }
 
-      // The inside edge of the elbow cap runs flush into its adjoining arm.
-      if (vBeamSection.z > 3.5) edge = 1.0 - max(vBeamSection.x, abs(vBeamSection.y));
       vec3 dx = dFdx(vWorld), dy = dFdy(vWorld);
       vec3 slope = cross(dy, n) * dFdx(edge) + cross(n, dx) * dFdy(edge);
       slope *= sign(dot(dx, cross(dy, n)));
@@ -466,8 +428,8 @@ const SOLID_FRAG = `
       // in depth. Introduce that depth only as orbit reveals the actual geometry.
       vec3 artboard = uRight * dot(rel, uRight) + uDown * dot(rel, uDown);
       vec3 point = mix(artboard, rel, uOrbitAmount);
-      // Translate the lighting rig under the cursor without shifting the grain.
-      vec3 lightOrigin = point - 24.0 * (uDown * uPointer.y + uRight * uPointer.x * uStudioSide);
+      // The studio lights stay fixed as the camera turns.
+      vec3 lightOrigin = point - 24.0 * (uDown * uLightPosition.y + uRight * uLightPosition.x * uStudioSide);
     #ifndef IRIDESCENT
     if (uStudioPastel < 0.5) {
       // Apply the studio reflection only across the rolled edge of the pastel finish.
@@ -537,7 +499,6 @@ const GROUND_FRAG = `
   uniform vec3 uRight;
   uniform vec3 uDown;
   uniform float uSpan;
-  uniform vec2 uPointer;
   uniform vec3 uBg;
   uniform vec3 uTop;
   uniform vec3 uWarm;
@@ -549,8 +510,6 @@ const GROUND_FRAG = `
   uniform float uTime;
   uniform float uPx;
   uniform vec2 uArtCenter;
-  uniform float uViewSign;
-  uniform vec2 uCursor;
   uniform float uSnap;
   uniform float uNight;
 
@@ -578,31 +537,23 @@ const GROUND_FRAG = `
     float fade = 1.0 - smoothstep(0.25, 1.05, far);
     float front = mod(uTime * 0.6, 22.0);
     float swell = exp(-pow(ring - front, 2.0) * 1.6) * outside;
-    float near = exp(-dot(art - uCursor, art - uCursor) / (150.0 * 150.0));
 
     color = mix(color, color * mix(vec3(1.0), uShade, 0.55), smoothstep(0.3, 1.35, far) * mix(0.1, 0.55, uNight));
     color = mix(color, uTop, exp(-dot(art, art) / (330.0 * 330.0)) * mix(0.0, 0.34, uNight));
     color = mix(color, vec3(1.0), swell * fade * (0.13 + uSnap * 0.2));
     vec3 ink = mix(uGrid * 0.86, uTop, uNight);
     color = mix(color, ink, line * outside * (fade * mix(0.1, 0.14, uNight) + swell * 0.45));
-    color = mix(color, vec3(1.0), line * near * 0.75);
     return color;
   }
 
   void main() {
     vec3 rel = vWorld - uOrigin;
-    float height = clamp(-dot(rel, uDown) / uSpan, -1.0, 1.0);
-    float across = clamp(dot(rel, uRight) / uSpan, -1.0, 1.0);
-    float h = clamp(height + uPointer.y * 0.7, -1.0, 1.0);
-    // A flat field, as in the reference. Only the pointer adds a little air.
     vec3 color = uBg;
-    float glow = uPointer.x * across * uViewSign;
-    color = mix(color, vec3(1.0), clamp(glow, 0.0, 1.0) * 0.05);
     if (uNight > 0.0) {
       // Dusk: only the ground goes dark. The beams keep their colors and glow against it.
       float halo = exp(-dot(rel, rel) / (uSpan * uSpan * 0.45));
       vec3 dusk = mix(vec3(0.075, 0.066, 0.13), vec3(0.19, 0.15, 0.25), halo);
-      color = mix(color, dusk + (color - uBg) * 0.12, uNight);
+      color = mix(color, dusk, uNight);
     }
     if (uField > 0.0) {
       vec3 lit = comb(color);
@@ -673,8 +624,6 @@ export type SolidHive = {
   tease: Vector2;
   scene: Scene;
   camera: ReturnType<typeof makeSolidCamera>;
-  setPointer: (x: number, y: number) => void;
-  resetPointer: () => void;
   togglePastelFinish: () => void;
   groups: Array<{ group: Group }>;
   bases: Vector3[];
@@ -686,23 +635,21 @@ export type SolidHive = {
   /** Turn the camera off the one view where the frame closes. 0, 0 is that view. */
   orbit: (yaw: number, pitch: number, dt: number) => number;
   /** Move the comb and the snap flash. Never called for stills. */
-  tick: (live: { time: number; field: number; snap: number; night: number; cursor: Vector2 }) => void;
+  tick: (live: { time: number; field: number; snap: number; night: number }) => void;
 };
 
-type Rod = { meshes: Mesh[]; axis: 0 | 1 | 2; sign: number; side: number; segments?: RodSegment[] };
+type Rod = { mesh: Mesh; axis: 0 | 1 | 2; sign: number; side: number };
 
-export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH = ART_H, round = false, voidCount: VoidCount = 0, viewFromBelow = false): SolidHive {
+export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH = ART_H, round = false, viewFromBelow = false): SolidHive {
   const scene = new Scene();
   const camera = makeSolidCamera(viewW, viewH, viewFromBelow);
   const viewSign = viewFromBelow ? -1 : 1;
   const screenRight = RIGHT.clone().multiplyScalar(viewSign);
-  const pointer = new Vector2();
-  // Rest the studio panels at the upper-left hover look in studio coordinates.
-  const restLight = palette.finish === 'iridescent' ? new Vector2() : new Vector2(-0.5, -0.9 * viewSign);
-  const beamPointer = restLight.clone();
-  const restGradientY = palette.finish === 'iridescent' ? 0 : -0.3;
-  const gradientPointerY = { value: restGradientY };
-  let pointerOverArtwork = false;
+  // Preserve the original resting light for each finish.
+  const studioLight = new Vector2(-0.5, -0.9 * viewSign);
+  const lightPosition = { value: palette.finish === 'iridescent' ? new Vector2() : studioLight.clone() };
+  const restGradientOffset = palette.finish === 'iridescent' ? 0 : -0.21;
+  const gradientOffset = { value: restGradientOffset };
   const origin = screenToWorld(ART_W / 2, ART_H / 2);
   const corners = hexCorners();
   const jointGeo = new BoxGeometry(BEAM, BEAM, BEAM);
@@ -724,32 +671,8 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   // step is 12 units along one world axis. The flat position differs from this
   // only along VIEW, until a loop closes: that last beam cannot meet.
   const walk = walkJoints(tiles, measure.order);
-  const parts: Array<{ group: Group; lift: Vector3; rods: Rod[]; elbow: Mesh | null; hub: Mesh | null; index: number; mask: string }> = [];
-  const cutRods = new Map<string, BufferGeometry>();
-  const seat = pickCharacter(tiles);
-  const seatEnd = seat ? walk.neighbor(seat.index, seat.arm) : -1;
-  const voidSides = tiles.map(() => new Set<number>());
-  if (voidCount > 0) {
-    let candidates = tiles.flatMap(({ name }, index) =>
-      [...name].flatMap((digit, side) => {
-        const neighbor = walk.neighbor(index, side);
-        const opposite = (side + 3) % 6;
-        if (digit !== '1' || neighbor < 0 || tiles[neighbor].name[opposite] !== '1') return [];
-        if (seat && (index === seat.index || neighbor === seat.index || index === seatEnd || neighbor === seatEnd)) return [];
-        return [{ index, side, neighbor, opposite }];
-      }),
-    );
-    let hash = hashHiveLayout(tiles);
-    for (let i = 0; i < voidCount && candidates.length > 0; i++) {
-      hash = (Math.imul(hash, 1664525) + 1013904223) >>> 0;
-      const { index, side, neighbor, opposite } = candidates[Math.floor((hash / 4294967296) * candidates.length)];
-      voidSides[index].add(side);
-      voidSides[neighbor].add(opposite);
-      candidates = candidates.filter((arm) =>
-        arm.index !== index && arm.index !== neighbor && arm.neighbor !== index && arm.neighbor !== neighbor,
-      );
-    }
-  }
+  const parts: Array<{ group: Group; lift: Vector3; rods: Rod[]; elbow: Mesh | null; hub: Mesh | null; index: number }> = [];
+  const cutRods = new Map<number, BufferGeometry>();
   const shared = {
     uAssembled: { value: true },
     uSnap: { value: 0 },
@@ -764,7 +687,6 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     if (tile.name === '000000') continue;
     const cx = tile.x + TILE_W / 2;
     const cy = tile.y + TILE_H / 2;
-    const patterns = voidSides[index];
     for (const [layer, mask] of tile.layers.entries()) {
       const open = [...mask].map((digit) => digit === '1');
       const roundedArms = round && elbowArms(open);
@@ -775,18 +697,16 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
           uDown: { value: DOWN },
           uSpan: { value: 20 },
           uHalf: { value: BEAM / 2 },
-          uGapNeg: { value: [0, 1, 2].map((side) => Number(open[side] && patterns.has(side))) },
-          uGapPos: { value: [3, 4, 5].map((side) => Number(open[side] && patterns.has(side))) },
           uTopMid: { value: srgb(palette.topMid) },
           uTopLow: { value: srgb(palette.topLow) },
           uBlush: { value: srgb(palette.blush) },
           uHasNeg: { value: [0, 1, 2].map((side) => (open[side] ? 1 : 0)) },
           uHasPos: { value: [3, 4, 5].map((side) => (open[side] ? 1 : 0)) },
-          uPointer: { value: beamPointer },
+          uLightPosition: lightPosition,
           uTop: { value: srgb(palette.top) },
           uFaceOrder: { value: palette.faceOrder ?? [0, 1, 2] },
           uStudioSide: { value: viewSign },
-          uGradientPointerY: gradientPointerY,
+          uGradientOffset: gradientOffset,
           uStudioPastel: studioPastel,
           uWarm: { value: srgb(palette.right) },
           uCool: { value: srgb(palette.left) },
@@ -815,9 +735,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
           fragmentShader: SOLID_FRAG,
           defines: beamDefines,
           clipping: true,
-          // Plates already end at their slot boundaries. A cell-edge plane
-          // would slice diagonally through their square faces during assembly.
-          clippingPlanes: sides.filter((side) => !patterns.has(side)).map((side) => planes[EDGE_DIGIT.indexOf(side)]),
+          clippingPlanes: sides.map((side) => planes[EDGE_DIGIT.indexOf(side)]),
           side: BackSide,
         });
         cuts.push(cut);
@@ -828,13 +746,12 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       const separation = (layer - (tile.layers.length - 1) / 2) * BEAM * 2 * viewSign;
       group.position.copy(screenToWorld(cx, cy)).addScaledVector(VIEW, separation);
       material.uniforms.uCenter.value = group.position;
-      const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index, mask };
+      const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index };
       if (roundedArms) {
-        const key = `${mask}:${roundedArms.map((side) => patterns.has(side)).join(',')}`;
-        let elbow = elbows.get(key);
+        let elbow = elbows.get(mask);
         if (!elbow) {
-          elbow = buildElbow(roundedArms, patterns);
-          elbows.set(key, elbow);
+          elbow = buildElbow(roundedArms);
+          elbows.set(mask, elbow);
         }
         part.elbow = new Mesh(elbow, cutAt(roundedArms));
         group.add(part.elbow);
@@ -842,18 +759,15 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
         part.hub = new Mesh(jointGeo, cutAt([]));
         group.add(part.hub);
       }
-      for (let side = 0; side < 6; side++) {
-        if (!open[side] || (roundedArms && !patterns.has(side))) continue;
-        const { axis, sign } = RODS[side];
-        const segments = patterns.has(side) ? rodSegments() : undefined;
-        const rodMaterial = cutAt([side]);
-        const meshes = Array.from({ length: segments?.length ?? 1 }, () => {
-          const mesh = new Mesh(rodGeo, rodMaterial);
+      if (!roundedArms) {
+        for (let side = 0; side < 6; side++) {
+          if (!open[side]) continue;
+          const { axis, sign } = RODS[side];
+          const mesh = new Mesh(rodGeo, cutAt([side]));
           placeRod(mesh, axis, sign);
           group.add(mesh);
-          return mesh;
-        });
-        part.rods.push({ meshes, axis, sign, side, segments });
+          part.rods.push({ mesh, axis, sign, side });
+        }
       }
       part.lift.copy(walk.lift[index]);
       parts.push(part);
@@ -861,22 +775,6 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       groups.push({ group });
     }
   }
-
-  // Temporarily hide characters while preserving each token's seeded placement.
-  const characterRendering = { enabled: false };
-  const figure = characterRendering.enabled && seat ? makeHiveFigure(seat.name, palette.finish === 'iridescent') : undefined;
-  if (seat && figure) {
-    figure.group.position.copy(DIR[seat.arm]).multiplyScalar(4.1).addScaledVector(DIR[seat.normal], BEAM / 2);
-    const up = DIR[seat.normal];
-    const forward = DIR[seat.name === 'Gazer' ? seat.flank : seat.arm];
-    const right = up.clone().cross(forward);
-    figure.group.quaternion.setFromRotationMatrix(new Matrix4().makeBasis(right, up, forward));
-    // Seat the hips on the beam and let the lower legs clear the lip.
-    if (seat.name === 'Gazer') figure.group.position.addScaledVector(forward, HUB - .34);
-    const part = parts.find(({ index, mask }) => index === seat.index && mask[seat.arm] === '1')!;
-    part.group.add(figure.group);
-  }
-
 
   const byCell = new Map(tiles.map((tile) => [`${tile.q},${tile.r}`, tile]));
   const gridPts: number[] = [];
@@ -931,7 +829,6 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       uRight: { value: RIGHT },
       uDown: { value: DOWN },
       uSpan: { value: viewH / PX / 2 },
-      uPointer: { value: pointer },
       uBg: { value: srgb(palette.background) },
       uTop: { value: srgb(palette.top) },
       uWarm: { value: srgb(palette.right) },
@@ -944,8 +841,6 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       uTime: { value: 0 },
       uPx: { value: PX },
       uArtCenter: { value: new Vector2(ART_W / 2, ART_H / 2) },
-      uViewSign: { value: viewSign },
-      uCursor: { value: new Vector2(1e5, 1e5) },
       uSnap: shared.uSnap,
       uNight: { value: 0 },
     },
@@ -962,33 +857,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   // The orbit turns about the middle of the real object and backs off to fit it.
   const rest = { position: camera.position.clone(), up: camera.up.clone() };
   const flat = groups.map((entry) => entry.group.position.clone());
-  // A figure can extend across the cell seam. Align its entire support exactly
-  // as we do for a stack of plates, including the depth of crossing layers.
-  const alignedSides = voidSides.map(sides => new Set(sides));
-  if (seat && seatEnd >= 0) {
-    alignedSides[seat.index].add(seat.arm);
-    alignedSides[seatEnd].add((seat.arm + 3) % 6);
-  }
-  const restLift = parts.map(part => {
-    const layers = tiles[part.index].layers;
-    for (const side of alignedSides[part.index]) {
-      // Both ends must agree on the depth of the patterned rod, including
-      // when either end belongs to a weave. Keep its crossing behind it.
-      const layer = layers.indexOf(part.mask);
-      const separation = (layer - (layers.length - 1) / 2) * BEAM * 2 * viewSign;
-      const characterSupport = seat && (part.index === seat.index || part.index === seatEnd);
-      const crossingDepth = part.mask[side] === '1' ? 0 : -BEAM * 2 * (characterSupport ? 1 : viewSign);
-      const localLift = -DIR[side].dot(VIEW) * REACH + crossingDepth - separation;
-      // During orbit, lift the whole connection from its shared midpoint.
-      const neighbor = walk.neighbor(part.index, side);
-      part.lift.add(walk.lift[neighbor]).multiplyScalar(0.5).addScaledVector(VIEW, localLift);
-      return localLift;
-    }
-    return 0;
-  });
-  const bases = flat.map((p, i) => p.clone().addScaledVector(VIEW, restLift[i]));
-  // Still renders draw the scene directly, before any orbit frame runs.
-  parts.forEach((part, i) => part.group.position.copy(bases[i]));
+  const bases = flat.map((p) => p.clone());
   const min = new Vector3(Infinity, Infinity, Infinity);
   const max = min.clone().negate();
   parts.forEach((part, i) => {
@@ -1038,22 +907,6 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   }
 
   const STROKE_S = Math.min(0.26, 3.2 / Math.max(1, strokes.size));
-  const PLATE_TURN_S = 0.80;
-  const PLATE_STAGGER_S = 0.11;
-  const PLATE_PAUSE_S = 0.75;
-  const plateTurns = parts.flatMap(part => part.rods.flatMap(rod => {
-    if (!rod.segments) return [];
-    const stroke = strokes.get(joined(part.index, walk.neighbor(part.index, rod.side)));
-    const leaving = !stroke || stroke.from === part.index;
-    const axis = DIR[rod.side].clone().multiplyScalar(leaving ? 1 : -1);
-    return rod.meshes.map((mesh, index) => ({
-      mesh,
-      axis,
-      delay: (leaving ? index : 2 * rod.meshes.length - 1 - index) * PLATE_STAGGER_S,
-    }));
-  }));
-  const plateCycle = Math.max(0, ...plateTurns.map(plate => plate.delay)) + PLATE_TURN_S + PLATE_PAUSE_S;
-  let plateLoopStart: number | undefined;
   // The last term lets the last joint finish its bounce, or it stays swollen.
   const buildTime = START_S + strokes.size * STROKE_S + 0.45;
   // Past this, the whole arm is outside its cell and already clipped away.
@@ -1061,7 +914,8 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const span01 = (t: number, from: number, length: number) => Math.min(1, Math.max(0, (t - from) / length));
   // From small, past full size, and back.
   const pop = (u: number) => 1 + 3.2 * (u - 1) ** 3 + 2.2 * (u - 1) ** 2;
-  const setRodSegment = (mesh: Mesh, rod: Rod, from: number, to: number) => {
+  const setRod = (rod: Rod, from: number, to: number) => {
+    const { mesh } = rod;
     if (mesh.geometry !== rodGeo) {
       mesh.geometry = rodGeo;
       placeRod(mesh, rod.axis, rod.sign);
@@ -1070,21 +924,13 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     mesh.scale.x = Math.max(0.001, (to - from) / (EXT - HUB));
     mesh.position.setComponent(rod.axis, (rod.sign * (from + to)) / 2);
   };
-  const setRod = (rod: Rod, from: number, to: number) => {
-    rod.meshes.forEach((mesh, index) => {
-      const segment = rod.segments?.[index];
-      setRodSegment(mesh, rod, Math.max(from, segment?.from ?? from), Math.min(to, segment?.to ?? to));
-    });
-  };
-  const finishSegment = (rod: Rod, index: number) => {
-    const mesh = rod.meshes[index];
+  const finishRod = (rod: Rod) => {
+    const { mesh } = rod;
     if (mesh.geometry !== rodGeo) return;
-    const segment = rod.segments?.[index];
-    const key = [rod.side, segment?.from ?? HUB, segment?.to ?? REACH].join(':');
-    let geo = cutRods.get(key);
+    let geo = cutRods.get(rod.side);
     if (!geo) {
-      geo = buildCutRod(rod.side, segment);
-      cutRods.set(key, geo);
+      geo = buildCutRod(rod.side);
+      cutRods.set(rod.side, geo);
     }
     mesh.geometry = geo;
     mesh.visible = true;
@@ -1092,7 +938,6 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     mesh.rotation.set(0, 0, 0);
     mesh.scale.set(1, 1, 1);
   };
-  const finishRod = (rod: Rod) => rod.meshes.forEach((_, index) => finishSegment(rod, index));
   for (const part of parts) {
     for (const rod of part.rods) finishRod(rod);
   }
@@ -1100,11 +945,6 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const assemble = (seconds: number) => {
     const done = seconds >= buildTime;
     shared.uAssembled.value = done;
-    if (!done && plateLoopStart !== undefined) {
-      plateLoopStart = undefined;
-      for (const plate of plateTurns) plate.mesh.quaternion.identity();
-    }
-    if (figure) figure.group.visible = done;
     for (const part of parts) {
       const here = START_S + (landing.get(part.index) ?? 0) * STROKE_S;
       // A rounded corner is one piece, so it starts earlier and pops whole.
@@ -1140,7 +980,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       // Sliding along VIEW is invisible from the resting camera, so the whole
       // real depth goes in at once. A partial depth would split every joint;
       // the full one splits only the joints that truly cannot meet.
-      bases[i].copy(flat[i]).addScaledVector(part.lift, open ? 1 : 0).addScaledVector(VIEW, open ? 0 : restLift[i]);
+      bases[i].copy(flat[i]).addScaledVector(part.lift, open ? 1 : 0);
     });
     const turnBy = new Quaternion()
       .setFromAxisAngle(DOWN, yaw)
@@ -1158,22 +998,10 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   };
 
   const tick: SolidHive['tick'] = (live) => {
-    if (shared.uAssembled.value && plateTurns.length && live.time > 0) {
-      plateLoopStart ??= live.time;
-      const phase = (live.time - plateLoopStart) % plateCycle;
-      for (const { mesh, axis, delay } of plateTurns) {
-        const turn = span01(phase, delay, PLATE_TURN_S);
-        // A late overshoot settles with zero velocity at the end of the turn.
-        const eased = turn * turn * (3 - 2 * turn) + 16 * turn ** 5 * (1 - turn) ** 2;
-        // A square plate has the same silhouette after a quarter-turn.
-        mesh.quaternion.setFromAxisAngle(axis, turn === 1 ? 0 : eased * Math.PI / 2);
-      }
-    }
     shared.uSnap.value = live.snap;
     groundMat.uniforms.uNight.value = live.night;
     groundMat.uniforms.uField.value = live.field;
     groundMat.uniforms.uTime.value = live.time;
-    groundMat.uniforms.uCursor.value.set(live.cursor.x * viewSign, live.cursor.y);
   };
 
   return {
@@ -1184,30 +1012,15 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     scene,
     tease: new Vector2(walk.tease.x, walk.tease.y * viewSign),
     camera,
-    setPointer(x, y) {
-      pointerOverArtwork = true;
-      pointer.set(x, y);
-      beamPointer.set(x, y);
-      gradientPointerY.value = y;
-    },
     togglePastelFinish() {
       if (palette.finish === 'iridescent') return;
       studioPastel.value = 1 - studioPastel.value;
-      if (!pointerOverArtwork) {
-        beamPointer.copy(studioPastel.value ? restLight : pointer);
-        gradientPointerY.value = studioPastel.value ? restGradientY : 0;
-      }
-    },
-    resetPointer() {
-      pointerOverArtwork = false;
-      pointer.set(0, 0);
-      beamPointer.copy(palette.finish === 'iridescent' || studioPastel.value ? restLight : pointer);
-      gradientPointerY.value = studioPastel.value ? restGradientY : 0;
+      lightPosition.value.copy(studioLight).multiplyScalar(studioPastel.value);
+      gradientOffset.value = restGradientOffset * studioPastel.value;
     },
     groups,
     bases,
     dispose: () => {
-      figure?.dispose();
       jointGeo.dispose();
       rodGeo.dispose();
       for (const elbow of elbows.values()) elbow.dispose();
@@ -1245,7 +1058,6 @@ export function paintHiveStill(
   height: number,
   token: { ok: boolean },
   round = false,
-  voidCount: VoidCount = 0,
   viewFromBelow = false,
 ) {
   queue.push(() => {
@@ -1256,7 +1068,7 @@ export function paintHiveStill(
     shared.setSize(width, height, false);
     shared.setClearColor(0x000000, 0);
     shared.outputColorSpace = SRGBColorSpace;
-    const hive = buildHive(tiles, palette, ART_W, ART_H, round, voidCount, viewFromBelow);
+    const hive = buildHive(tiles, palette, ART_W, ART_H, round, viewFromBelow);
     shared.render(hive.scene, hive.camera);
     if (token.ok) {
       target.width = Math.round(width * dpr);

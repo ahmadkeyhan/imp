@@ -528,7 +528,7 @@ export function generateHive(rnd: () => number): Hive {
   const layers = assigned.map(mask => [mask]);
   for (const index of order) {
     layers[index] = chooseLayers(index, cells, assigned, layers);
-    // Preserve the existing seed stream for palette, corners and voids.
+    // Preserve the existing seed stream for the style rolls.
     if (countBits(assigned[index]) >= 4) rnd();
   }
   const tiles = cells.flatMap((cell, index) => {

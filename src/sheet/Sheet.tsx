@@ -7,9 +7,8 @@ import { randomHash, seeded } from '../seed.ts';
 import { paintHiveStill } from '../solidScene.ts';
 import { pickStyle } from '../style.ts';
 import type { Style } from '../style.ts';
-import { waterfallRoute } from '../waterfallRoute.ts';
 
-type SheetMetrics = Features & { Topology: string; Cells: number; Loops: number; Paradoxes: number; 'Waterfall potential': 'Yes' | 'No' };
+type SheetMetrics = Features & { Topology: string; Cells: number; Loops: number; Paradoxes: number };
 
 type Entry = {
   hash: string;
@@ -31,11 +30,8 @@ const METRICS: Array<keyof SheetMetrics> = [
   'Density',
   'Palette',
   'Corners',
-  'Void',
   'Weaves',
-  'Character',
   'Paradoxes',
-  'Waterfall potential',
   'Loops',
   'Cells',
 ];
@@ -62,7 +58,6 @@ function makeBatch(count: number): Entry[] {
       Cells: measure.cells,
       Loops: measure.loops,
       Paradoxes: measure.paradoxes,
-      'Waterfall potential': waterfallRoute(hive.tiles, measure.broken) ? 'Yes' as const : 'No' as const,
     };
     return { hash, hive, art, metrics, ms, match: null };
   });
@@ -104,7 +99,7 @@ function Thumb({ entry }: { entry: Entry }) {
     const canvas = ref.current;
     if (!canvas) return;
     const token = { ok: true };
-    paintHiveStill(entry.hive.tiles, entry.art.palette, canvas, width, height, token, entry.art.corners === 'Round', entry.art.void, entry.art.viewFromBelow);
+    paintHiveStill(entry.hive.tiles, entry.art.palette, canvas, width, height, token, entry.art.corners === 'Round', entry.art.viewFromBelow);
     return () => {
       token.ok = false;
     };
@@ -233,14 +228,12 @@ export default function Sheet() {
               <strong>{entry.metrics.Topology}</strong>
               <span>{entry.metrics.Rarity}</span>
               {entry.metrics.Symmetry !== 'None' && <strong>{entry.metrics.Symmetry}</strong>}
-              {entry.metrics['Waterfall potential'] === 'Yes' && <strong>Potential waterfall</strong>}
               {entry.match !== null && <em>match {entry.match}</em>}
               <span>
                 {entry.metrics.Footprint} · {entry.metrics.Density} · {entry.metrics.Paradoxes} of{' '}
                 {entry.metrics.Loops} loops break
               </span>
               <span>{entry.metrics.Palette}</span>
-              {entry.metrics.Character !== 'None' && <span>{entry.metrics.Character}</span>}
               <code>{entry.hash.slice(0, 8)}</code>
             </span>
           </a>

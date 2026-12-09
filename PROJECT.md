@@ -39,7 +39,6 @@ Style is rolled after the structure, from the same RNG (`pickStyle`):
 
 - Palette: Midnight 10%, and Peach, Rose, Mist, Citron and Iris 18% each.
 - Corners: Sharp 75, Round 25.
-- Void: zero patterned rods (74%), one (20%), or two (6%). Each patterned rod alternates seven full-cross-section gaps and six solid sections across the 8.6-unit span between joint faces. Each section is 8.6 / 13 world units wide.
 
 ## How it is drawn
 
@@ -66,7 +65,7 @@ Light and color (beam fragment shader), after the soft isometric reference:
 - Anything shaded by distance from a joint must settle by `SEAM` (4.2 along the arm). The hexagon clip crosses faces at a slant from 4.3, and a later fade shows there as a cut.
 - Gradients follow the joint, so they stay on the beams in the 3D view.
 - Grit is only 0.012, enough to stop banding.
-- Midnight beams reflect colored studio panels that move with the cursor. Orbiting changes which panel each face catches. Reflections span the hex seams in the resting view.
+- Midnight beams reflect fixed colored studio panels. Orbiting changes which panel each face catches. Reflections span the hex seams in the resting view.
 - The ground is flat `background`.
 
 The dashed hex grid is off (`GRID = 0`). The live view draws the piece in; stills are whole.
@@ -91,7 +90,7 @@ The dashed hex grid is off (`GRID = 0`). The live view draws the piece in; still
 
 `src/seed.ts` copies that file's seed parsing and sfc32. The contact sheet needs many generators on one page. The bootloader only makes one. Keep the two in sync. A short `?s=` is stripped to hex, sliced to 64 chars, and padded with `0`.
 
-The bootloader publishes Footprint, Symmetry, Density, Palette, Corners, Void, Character, Weaves, and Rarity. Weaves counts cells rendered as separate rod layers. Each weave adds one point up to five, with one additional point at three or more weaves. One layout roll assigns 8% each to Gazer and Wanderer. Placement requires a suitable seat for the selected character. Either character adds six points, Midnight five, Round and Dense two each, and any Void one. Mirror and Threefold add two points each. Sixfold adds three. Uncommon starts at six points, Rare at ten, and Legendary requires either Midnight with a character or fifteen points with at least two weaves. Both characters are depth-tested 3D figures attached to the supporting beam layer. Midnight uses amber and blue-violet shading, and pastel palettes use dark grayscale. The contact sheet also shows Topology, Cells, Loops, and Paradoxes as filterable diagnostics.
+The bootloader publishes Footprint, Symmetry, Density, Palette, Corners, Weaves, and Rarity. Weaves counts cells rendered as separate rod layers. Each weave adds one point up to five, with one additional point at three or more weaves. Midnight adds five points, and Round and Dense add two each. Mirror and Threefold add two points each. Sixfold adds three. Uncommon starts at six points, Rare at ten, and Legendary requires at least fifteen points and two weaves. The contact sheet also shows Topology, Cells, Loops, and Paradoxes as filterable diagnostics.
 
 The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch, paints thumbnails through one shared `WebGLRenderer` (`paintHiveStill`), and can filter by trait. One context per hive would exhaust the browser.
 
@@ -104,7 +103,7 @@ The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch, paints thumbn
 | `src/features.ts` | Trait record for the bootloader and the sheet |
 | `src/solidView.ts` | Camera, screen axes, pixels per world unit |
 | `src/solidScene.ts` | Beams, elbows, grit shader, ground, grid, stills |
-| `src/HiveThree.tsx` | Canvas, build and orbit timing, pointer light |
+| `src/HiveThree.tsx` | Canvas, build and orbit timing |
 | `src/App.tsx` | Boot, generate, publish features, mount the view |
 | `src/HiveMark.tsx` | Unused 2D mark |
 | `src/sheet/Sheet.tsx` | Contact sheet |
