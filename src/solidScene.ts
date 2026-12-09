@@ -381,15 +381,16 @@ const SOLID_FRAG = `
               + placeFaceInk(inkUV, uFaceInkPlacements[n.z < 0.0 ? 5 : 2]) * weights.z;
       }
     #endif
-    vec3 pigment = printInk(inkUV);
+    const float beamInkScale = 1.20;
+    vec3 pigment = printInk(inkUV * beamInkScale);
     #ifdef INK_ATLAS
       // Both sides sample both atlas charts at a flat split. Extrapolate the
       // neighboring chart into the blend so a matching print stays intact.
       vec3 blend = 1.0 - smoothstep(vec3(0.0), vec3(1.15), vInkAtlasEdgeDistance);
-      vec3 atlas = printInk(vInkAtlas.xy);
-      atlas += printInk(vInkAtlasNeighbor0) * blend.x;
-      atlas += printInk(vInkAtlasNeighbor1) * blend.y;
-      atlas += printInk(vInkAtlasNeighbor2) * blend.z;
+      vec3 atlas = printInk(vInkAtlas.xy * beamInkScale);
+      atlas += printInk(vInkAtlasNeighbor0 * beamInkScale) * blend.x;
+      atlas += printInk(vInkAtlasNeighbor1 * beamInkScale) * blend.y;
+      atlas += printInk(vInkAtlasNeighbor2 * beamInkScale) * blend.z;
       pigment = mix(pigment, atlas / (1.0 + blend.x + blend.y + blend.z), vInkAtlas.z);
     #endif
     vec3 color = pigment * dot(abs(n), vec3(0.86, 1.0, 0.72)) / dot(abs(n), vec3(1.0));
@@ -471,7 +472,7 @@ const GROUND_FRAG = `
       vec3 dusk = mix(vec3(0.075, 0.066, 0.13), vec3(0.19, 0.15, 0.25), halo);
       color = mix(color, dusk, uNight);
     }
-    vec2 paperUV = vec2(dot(rel, uRight), dot(rel, uDown)) * (0.76 * uPx / uInkArtWidth);
+    vec2 paperUV = vec2(dot(rel, uRight), dot(rel, uDown)) * (0.92 * uPx / uInkArtWidth);
     vec3 ink = printInk(paperUV);
     float lightness = max(color.r, max(color.g, color.b));
     float strength = mix(0.14, 0.27, smoothstep(0.10, 0.65, lightness));
