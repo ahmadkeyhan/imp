@@ -7,7 +7,7 @@ import { generateHive } from './hive.ts';
 import type { Hive } from './hive.ts';
 import { pickStyle } from './style.ts';
 import type { Style } from './style.ts';
-import type { InkMapping } from './solidScene.ts';
+import { STROKE_PREVIEW_BACKGROUND, type InkMapping } from './solidScene.ts';
 
 const UNWRAP_PREVIEW_SEED = '163458bd7ec18171f07351a0be289ffaac88a5be67679f32ae01fe0524450d22';
 
@@ -22,8 +22,9 @@ export default function App() {
 
   const { hive, art } = hiveRef.current;
   const capture = bootRef.current.isCapture;
-  const requestedMapping = new URLSearchParams(location.search).get('uv');
-  const inkMapping: InkMapping = requestedMapping === 'face'
+  const params = new URLSearchParams(location.search);
+  const requestedMapping = params.get('uv');
+  const inkMapping: InkMapping = params.get('ink') === '0' ? 'strokes' : requestedMapping === 'face'
     ? 'face'
     : requestedMapping === 'atlas' && window.$bootloader.hash === UNWRAP_PREVIEW_SEED ? 'atlas' : 'seamless';
   const [box, setBox] = useState(() => ({
@@ -38,7 +39,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    const background = art.ink.background;
+    const background = inkMapping === 'strokes' ? STROKE_PREVIEW_BACKGROUND : art.ink.background;
     document.documentElement.style.background = background;
     document.body.style.background = background;
     bootRef.current?.setFeatures(hiveFeatures(hive, art));
@@ -46,7 +47,7 @@ export default function App() {
       frame = requestAnimationFrame(() => bootRef.current?.capture());
     });
     return () => cancelAnimationFrame(frame);
-  }, [hive, art]);
+  }, [hive, art, inkMapping]);
 
   return (
     <>

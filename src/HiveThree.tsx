@@ -3,7 +3,7 @@ import type { CSSProperties } from 'react';
 import { WebGLRenderer, SRGBColorSpace } from 'three';
 import type { Tile } from './hive.ts';
 import type { Ink } from './ink.ts';
-import { buildHive, REST_ANGLE } from './solidScene.ts';
+import { buildHive, REST_ANGLE, STROKE_PREVIEW_BACKGROUND } from './solidScene.ts';
 import type { InkMapping } from './solidScene.ts';
 import { frameScale, FULL_REVEAL_HOLD, revealTurn } from './solidView.ts';
 import type { createTokenGif } from './tokenGif.ts';
@@ -41,7 +41,7 @@ export function HiveThree({ tiles, ink, round = false, viewFromBelow = false, wi
     const host = hostRef.current;
     if (!host) return;
 
-    const renderer = new WebGLRenderer({ antialias: true, alpha: true });
+    const renderer = new WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: !animate });
     renderer.setPixelRatio(Math.min((window.devicePixelRatio || 1) * 1.5, 3));
     renderer.setSize(width, height);
     renderer.setClearColor(0x000000, 0);
@@ -177,7 +177,7 @@ export function HiveThree({ tiles, ink, round = false, viewFromBelow = false, wi
         void import('./tokenGif.ts')
           .then(({ createTokenGif, GIF_FRAME_COUNT, GIF_FRAME_MS }) => {
             if (disposed || drag) return;
-            const gif = createTokenGif(renderer.domElement, ink.background);
+            const gif = createTokenGif(renderer.domElement, inkMapping === 'strokes' ? STROKE_PREVIEW_BACKGROUND : ink.background);
             const start = performance.now();
             recording = { gif, start, frame: 0, frameCount: GIF_FRAME_COUNT, frameMs: GIF_FRAME_MS };
             buildRef.current = { from: start - born, done: false };

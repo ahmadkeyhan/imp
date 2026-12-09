@@ -83,7 +83,7 @@ The live view draws the piece in. Stills show the complete piece.
 
 The bootloader publishes Footprint, Symmetry, Density, Ink, Corners, Weaves, and Rarity. Weaves counts cells rendered as separate rod layers. Each weave adds one point up to five, with one additional point at three or more weaves. Midnight adds five points, and Round and Dense add two each. Mirror and Threefold add two points each. Sixfold adds three. Uncommon starts at six points, Rare at ten, and Legendary requires at least fifteen points and two weaves. The contact sheet also shows Topology, Cells, Loops, and Paradoxes as filterable diagnostics.
 
-The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch, paints thumbnails through one shared `WebGLRenderer` (`paintHiveStill`), and can filter by trait. One context per hive would exhaust the browser.
+The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch and can filter by trait. It opens the token page in capture mode for cards near the viewport, then copies its canvas after the bootloader signals capture. The queue keeps one capture frame active at a time.
 
 ## Files
 

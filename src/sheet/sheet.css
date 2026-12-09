@@ -140,6 +140,12 @@ button.primary {
   background: #303030;
 }
 
+.thumb-error {
+  display: grid;
+  place-items: center;
+  color: #969696;
+}
+
 .card.match {
   border-color: #c4a36a;
   background: #3a342c;

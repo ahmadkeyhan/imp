@@ -12,8 +12,6 @@ import {
   ShaderMaterial,
   Vector2,
   Vector3,
-  WebGLRenderer,
-  SRGBColorSpace,
 } from 'three';
 import { ART_H, ART_W, TILE_H, TILE_W, measureHive } from './hive.ts';
 import type { Tile } from './hive.ts';
@@ -21,6 +19,8 @@ import { INK_GLSL, createInkUniforms, faceInkPlacements } from './ink.ts';
 import type { Ink } from './ink.ts';
 import previewUnwrap from './previewUnwrap.json';
 import { DOWN, PX, RIGHT, VIEW, makeSolidCamera, screenToWorld } from './solidView.ts';
+
+export const STROKE_PREVIEW_BACKGROUND = '#e9e9e9';
 
 // The first joint pops this long after the page is ready.
 const START_S = 0.3;
@@ -417,16 +417,11 @@ const SOLID_FRAG = `
       vec3 dx = dFdx(vWorld), dy = dFdy(vWorld);
       vec3 slope = cross(dy, n) * dFdx(edge) + cross(n, dx) * dFdy(edge);
       slope *= sign(dot(dx, cross(dy, n)));
-      // Average the bevel over a pixel so a subpixel ridge cannot sample
-      // a different studio panel on every other pixel of a diagonal.
-      float width = max(fwidth(edge), 0.0001);
-      float lo = max(0.0, edge - 0.5 * width);
-      float hi = max(lo + 0.0001, edge + 0.5 * width);
-      float bevel = (exp(-17.0 * lo) - exp(-17.0 * hi)) / (17.0 * (hi - lo));
-      vec3 bevelNormal = normalize(n - slope / max(length(slope), 0.000001) * bevel);
+      vec2 edgeGradient = vec2(dFdx(edge), dFdy(edge));
+      vec3 edgeInward = slope / max(length(slope), 0.000001);
       // Shear caps project to a line at rest but can still cover isolated samples.
       if (abs(dot(n, uView)) < 0.00001) discard;
-      vec3 ray = reflect(-uView, bevelNormal);
+      vec3 ray = reflect(-uView, n);
       // Both halves of an impossible join share an artboard position but differ
       // in depth. Introduce that depth only as orbit reveals the actual geometry.
       vec3 artboard = uRight * dot(rel, uRight) + uDown * dot(rel, uDown);
@@ -436,6 +431,24 @@ const SOLID_FRAG = `
       reflection += panel(point, ray, vec3(0.77,0.55,-0.21), vec2(22.0, 40.0),
         pigment * 0.03, pigment * 0.10);
       color = mix(color, min(color + reflection, vec3(1.0)), uStudioLight);
+
+    // Trace the square beam profile rather than the triangle mesh or a rod's
+    // endpoint. Sheared caps add no stroke, so a hidden cut stays hidden.
+    if (vBeamSection.z < 1.5) {
+      float silhouette = 1.0 - smoothstep(-0.12, 0.12, dot(-edgeInward, uView));
+      float pixelWidth = max(length(edgeGradient), 0.0001);
+      float stroke = 1.0 - smoothstep(0.9, mix(1.8, 2.5, silhouette), edge / pixelWidth);
+      if (stroke > 0.0) {
+        // Sample the print's ramp so a dark outline can turn light over dark ink.
+        vec3 paper = inkColor(0.0);
+        vec3 denseInk = inkColor(1.0);
+        const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
+        float paperContrast = abs(dot(paper - color, luma));
+        float inkContrast = abs(dot(denseInk - color, luma));
+        float accentTone = paperContrast >= inkContrast ? mix(0.18, 0.0, silhouette) : mix(0.86, 1.0, silhouette);
+        color = mix(color, inkColor(accentTone), stroke * mix(0.76, 0.92, silhouette));
+      }
+    }
 
     color = mix(color, uTop, uSnap * 0.8);
     gl_FragColor = vec4(color, 1.0);
@@ -469,7 +482,11 @@ const GROUND_FRAG = `
     if (uNight > 0.0) {
       // Dusk: only the ground goes dark. The beams keep their colors and glow against it.
       float halo = exp(-dot(rel, rel) / (uSpan * uSpan * 0.45));
-      vec3 dusk = mix(vec3(0.075, 0.066, 0.13), vec3(0.19, 0.15, 0.25), halo);
+      #ifdef STROKE_PREVIEW
+        vec3 dusk = mix(vec3(0.09), vec3(0.19), halo);
+      #else
+        vec3 dusk = mix(vec3(0.075, 0.066, 0.13), vec3(0.19, 0.15, 0.25), halo);
+      #endif
       color = mix(color, dusk, uNight);
     }
     vec2 paperUV = vec2(dot(rel, uRight), dot(rel, uDown)) * (0.92 * uPx / uInkArtWidth);
@@ -557,14 +574,15 @@ export type SolidHive = {
 
 type Rod = { mesh: Mesh; axis: 0 | 1 | 2; sign: number; side: number };
 
-export type InkMapping = 'face' | 'atlas' | 'seamless';
+export type InkMapping = 'face' | 'atlas' | 'seamless' | 'strokes';
 
 export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H, round = false, viewFromBelow = false, inkMapping: InkMapping = 'seamless'): SolidHive {
   const scene = new Scene();
   const camera = makeSolidCamera(viewW, viewH, viewFromBelow);
   const viewSign = viewFromBelow ? -1 : 1;
   const screenRight = RIGHT.clone().multiplyScalar(viewSign);
-  const print = createInkUniforms(ink);
+  const strokePreview = inkMapping === 'strokes';
+  const print = createInkUniforms(ink, !strokePreview);
   const studioLight = { value: 1 };
   const origin = screenToWorld(ART_W / 2, ART_H / 2);
   const corners = hexCorners();
@@ -572,7 +590,12 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
   const rodGeo = new BoxGeometry(EXT - BEAM / 2, BEAM, BEAM);
   const unwrappedGeometries = new Map<Mesh, BufferGeometry>();
   const connectedUnwrap = inkMapping === 'atlas';
-  const beamDefines = connectedUnwrap ? { INK_ATLAS: 1 } : inkMapping === 'seamless' ? { INK_FACE_PLACEMENT: 1 } : {};
+  const facePlacement = strokePreview || inkMapping === 'seamless';
+  const beamDefines = {
+    ...(strokePreview && { STROKE_PREVIEW: 1 }),
+    ...(connectedUnwrap && { INK_ATLAS: 1 }),
+    ...(facePlacement && { INK_FACE_PLACEMENT: 1 }),
+  };
   if (connectedUnwrap) {
     // Growing rods use the existing surface mapping until the completed mesh is in place.
     rodGeo.setAttribute('inkAtlas', new Float32BufferAttribute(rodGeo.attributes.position.count * 3, 3));
@@ -601,7 +624,7 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
   const parts: Array<{ group: Group; lift: Vector3; rods: Rod[]; elbow: Mesh | null; hub: Mesh | null; index: number }> = [];
   const cutRods = new Map<number, BufferGeometry>();
   const shared = {
-    ...(inkMapping === 'seamless' ? { uFaceInkPlacements: { value: faceInkPlacements(ink) } } : {}),
+    ...(facePlacement ? { uFaceInkPlacements: { value: faceInkPlacements(ink) } } : {}),
     uAssembled: { value: true },
     uSnap: { value: 0 },
     uRestView: { value: VIEW.clone().multiplyScalar(viewSign) },
@@ -628,7 +651,7 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
           uHalf: { value: BEAM / 2 },
           uHasNeg: { value: [0, 1, 2].map((side) => (open[side] ? 1 : 0)) },
           uHasPos: { value: [3, 4, 5].map((side) => (open[side] ? 1 : 0)) },
-          uTop: { value: srgb(ink.highlight) },
+          uTop: { value: srgb(strokePreview ? '#f5f5f5' : ink.highlight) },
           uStudioLight: studioLight,
           uCenter: { value: new Vector3() },
           ...shared,
@@ -715,11 +738,11 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
       uInkArtWidth: { value: ART_W },
       ...print.uniforms,
       uSpan: { value: viewH / PX / 2 },
-      uBg: { value: srgb(ink.background) },
+      uBg: { value: srgb(strokePreview ? STROKE_PREVIEW_BACKGROUND : ink.background) },
       uRest: { value: camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse) },
       uNight: { value: 0 },
     },
-    defines: { INK_BACKDROP: 1 },
+    defines: { INK_BACKDROP: 1, ...(strokePreview && { STROKE_PREVIEW: 1 }) },
     vertexShader: GROUND_VERT,
     fragmentShader: GROUND_FRAG,
     side: DoubleSide,
@@ -928,7 +951,7 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
     groups,
     bases,
     dispose: () => {
-      print.map.dispose();
+      print.map?.dispose();
       jointGeo.dispose();
       rodGeo.dispose();
       for (const elbow of elbows.values()) elbow.dispose();
@@ -939,53 +962,4 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
       for (const material of [...materials, ...cuts]) material.dispose();
     },
   };
-}
-
-// One context for the whole contact sheet. A card per hive would exhaust the
-// browser's WebGL context limit.
-let shared: WebGLRenderer | null = null;
-const queue: Array<() => void> = [];
-let pumping = false;
-
-function pump() {
-  const job = queue.shift();
-  if (!job) {
-    pumping = false;
-    return;
-  }
-  job();
-  requestAnimationFrame(pump);
-}
-
-export function paintHiveStill(
-  tiles: Tile[],
-  ink: Ink,
-  target: HTMLCanvasElement,
-  width: number,
-  height: number,
-  token: { ok: boolean },
-  round = false,
-  viewFromBelow = false,
-) {
-  queue.push(() => {
-    if (!token.ok) return;
-    shared ??= new WebGLRenderer({ antialias: true, alpha: true });
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    shared.setPixelRatio(dpr);
-    shared.setSize(width, height, false);
-    shared.setClearColor(0x000000, 0);
-    shared.outputColorSpace = SRGBColorSpace;
-    const hive = buildHive(tiles, ink, ART_W, ART_H, round, viewFromBelow);
-    shared.render(hive.scene, hive.camera);
-    if (token.ok) {
-      target.width = Math.round(width * dpr);
-      target.height = Math.round(height * dpr);
-      target.getContext('2d')?.drawImage(shared.domElement, 0, 0);
-    }
-    hive.dispose();
-  });
-  if (!pumping) {
-    pumping = true;
-    requestAnimationFrame(pump);
-  }
 }

@@ -135,8 +135,7 @@ export function createInk(midnight: boolean, pointSeed: number, strokeSeed: numb
   };
 }
 
-export function createInkUniforms(ink: Ink) {
-  const positions = Array.from({ length: MAX_POINTS }, () => new Vector2());
+function createColorMap(ink: Ink) {
   const ramp = new Uint8Array(RAMP_SIZE * 4);
   const color = new Color();
   let stop = 0;
@@ -154,7 +153,12 @@ export function createInkUniforms(ink: Ink) {
   map.minFilter = LinearFilter;
   map.magFilter = LinearFilter;
   map.needsUpdate = true;
+  return map;
+}
 
+export function createInkUniforms(ink: Ink, useColorMap = true) {
+  const positions = Array.from({ length: MAX_POINTS }, () => new Vector2());
+  const map = useColorMap ? createColorMap(ink) : undefined;
   const inkTime = { value: 0 };
   const setTime = (time: number) => {
     inkTime.value = time;
@@ -172,7 +176,7 @@ export function createInkUniforms(ink: Ink) {
     map,
     setTime,
     uniforms: {
-      uInkMap: { value: map },
+      ...(map && { uInkMap: { value: map } }),
       uInkPoints: { value: positions },
       uInkPointCount: { value: ink.points.length },
       uVoronoi: { value: ink.voronoi },
@@ -190,7 +194,9 @@ export const INK_GLSL = `
     float crossProfile; float crossStrength; float breakup;
   };
 
-  uniform sampler2D uInkMap;
+  #ifndef STROKE_PREVIEW
+    uniform sampler2D uInkMap;
+  #endif
   uniform vec2 uInkPoints[${MAX_POINTS}];
   uniform int uInkPointCount;
   uniform VoronoiSettings uVoronoi;
@@ -253,6 +259,15 @@ export const INK_GLSL = `
     return waves.x * mix(1.0, waves.y, uStroke.crossStrength);
   }
 
+  vec3 inkColor(float tone) {
+    #ifdef STROKE_PREVIEW
+      return vec3(mix(0.94, 0.12, tone));
+    #else
+      float x = (0.5 + tone * ${RAMP_SIZE - 1}.0) / ${RAMP_SIZE}.0;
+      return texture2D(uInkMap, vec2(x, 0.5)).rgb;
+    #endif
+  }
+
   vec3 printInk(vec2 point) {
     float field = inkField(point);
     vec2 art = point * (uInkArtWidth * 1.35);
@@ -280,8 +295,6 @@ export const INK_GLSL = `
     float stipple = smoothstep(0.13, 0.94, lifted * mix(0.29, 1.69, grain));
     float grainCoverage = mix(field, stipple, 0.62 + 0.36 * grainMask);
     float grainWeight = clamp(0.14 + 0.58 * grainMask + 0.22 * field + (grain - 0.5) * 0.24, 0.0, 1.0);
-    float tone = mix(hatchCoverage, grainCoverage, grainWeight);
-    float x = (0.5 + tone * ${RAMP_SIZE - 1}.0) / ${RAMP_SIZE}.0;
-    return texture2D(uInkMap, vec2(x, 0.5)).rgb;
+    return inkColor(mix(hatchCoverage, grainCoverage, grainWeight));
   }
 `;
