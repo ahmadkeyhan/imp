@@ -442,14 +442,15 @@ const SOLID_FRAG = `
       float feather = max(length(edgeGradient) * 0.5, 0.0001);
       float stroke = 1.0 - smoothstep(strokeWidth - feather, strokeWidth + feather, edge);
       if (stroke > 0.0) {
-        // Sample the print's ramp so a dark outline can turn light over dark ink.
+        // Creases adapt to the face ink. The silhouette keeps one ramp color.
         vec3 paper = inkColor(0.0);
         vec3 denseInk = inkColor(1.0);
         const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
         float paperContrast = abs(dot(paper - color, luma));
         float inkContrast = abs(dot(denseInk - color, luma));
-        float accentTone = paperContrast >= inkContrast ? mix(0.18, 0.0, silhouette) : mix(0.86, 1.0, silhouette);
-        color = mix(color, inkColor(accentTone), stroke * mix(0.76, 0.92, silhouette));
+        float creaseTone = paperContrast >= inkContrast ? 0.18 : 0.86;
+        vec3 strokeColor = mix(inkColor(creaseTone), inkColor(0.5), silhouette);
+        color = mix(color, strokeColor, stroke * mix(0.76, 1.0, silhouette));
       }
     }
 
