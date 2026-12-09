@@ -20,7 +20,7 @@ import type { Ink } from './ink.ts';
 import previewUnwrap from './previewUnwrap.json';
 import { DOWN, PX, RIGHT, VIEW, makeSolidCamera, screenToWorld } from './solidView.ts';
 
-export const STROKE_PREVIEW_BACKGROUND = '#e9e9e9';
+export const STROKE_PREVIEW_BACKGROUND = '#101010';
 
 // The first joint pops this long after the page is ready.
 const START_S = 0.3;

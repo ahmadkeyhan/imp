@@ -7,11 +7,12 @@ const RAMP_SIZE = 1024;
 const TURN = Math.PI * 2;
 
 const HARMONIES = [
-  { name: 'Monochrome', hues: [0] },
-  { name: 'Analogous', hues: [0, -0.09, 0.12] },
-  { name: 'Complementary', hues: [0, 0.5] },
-  { name: 'Triadic', hues: [0, 1 / 3, 2 / 3] },
+  { name: 'Monochrome', weight: 40, rarityPoints: 0, hues: [0] },
+  { name: 'Analogous', weight: 30, rarityPoints: 0, hues: [0, -0.09, 0.12] },
+  { name: 'Complementary', weight: 20, rarityPoints: 2, hues: [0, 0.5] },
+  { name: 'Triadic', weight: 10, rarityPoints: 3, hues: [0, 1 / 3, 2 / 3] },
 ] as const;
+const HARMONY_WEIGHT = HARMONIES.reduce((sum, harmony) => sum + harmony.weight, 0);
 
 type Point = { x: number; y: number; drift: number; phase: number; speed: number };
 type Stop = { at: number; rgb: Color };
@@ -28,7 +29,8 @@ type Stroke = {
 };
 
 export type Ink = {
-  name: string;
+  name: (typeof HARMONIES)[number]['name'];
+  rarityPoints: number;
   background: string;
   highlight: string;
   shade: string;
@@ -84,17 +86,26 @@ function hex(color: Color) {
   return '#' + color.getHexString();
 }
 
-export function createInk(midnight: boolean, pointSeed: number, strokeSeed: number, voronoiSeed: number, mapSeed: number): Ink {
+function pickHarmony(unit: number) {
+  let roll = unit * HARMONY_WEIGHT;
+  for (const harmony of HARMONIES) {
+    roll -= harmony.weight;
+    if (roll < 0) return harmony;
+  }
+  return HARMONIES[HARMONIES.length - 1];
+}
+
+export function createInk(pointSeed: number, strokeSeed: number, voronoiSeed: number, mapSeed: number): Ink {
   const field = seededStage(voronoiSeed);
   const strokes = seededStage(strokeSeed);
   const ramp = seededStage(mapSeed);
-  const harmony = HARMONIES[Math.floor(ramp() * HARMONIES.length)];
+  const harmony = pickHarmony(ramp());
   const hue = ramp();
   const accentHue = hue + (harmony.hues[1] ?? 0.035) + between(ramp, -0.022, 0.022);
   const inkHue = hue + (harmony.hues[2] ?? accentHue - hue + 0.05);
   const paper = pigment(hue, between(ramp, 0.82, 1), between(ramp, 0.51, 0.68));
   const accent = pigment(accentHue, between(ramp, 0.78, 1), between(ramp, 0.40, 0.55));
-  const dark = pigment(inkHue, between(ramp, 0.32, 0.72), midnight ? 0.13 : between(ramp, 0.045, 0.095));
+  const dark = pigment(inkHue, between(ramp, 0.32, 0.72), between(ramp, 0.045, 0.095));
   // Hold paper and ink at the ends. The accent occupies the narrow fringe between them.
   const stops: Stop[] = [
     { at: 0, rgb: paper },
@@ -112,8 +123,9 @@ export function createInk(midnight: boolean, pointSeed: number, strokeSeed: numb
   };
   const grainSeed = between(strokes, 31, 231);
   return {
-    name: midnight ? 'Midnight' : harmony.name,
-    background: hex(pigment(hue + 0.05, 0.22, midnight ? 0.057 : 0.925)),
+    name: harmony.name,
+    rarityPoints: harmony.rarityPoints,
+    background: hex(pigment(hue + 0.05, 0.22, 0.057)),
     highlight: hex(stops[0].rgb),
     shade: hex(dark),
     points: makePoints(seededStage(pointSeed)),

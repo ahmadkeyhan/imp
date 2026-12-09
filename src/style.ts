@@ -8,14 +8,14 @@ export type Style = {
   corners: 'Sharp' | 'Round';
 };
 
-// Keep the existing seed assignments for corners, camera side and Midnight rarity.
 // The four shader stages each expand their own seed, so tuning one leaves the others stable.
 export function pickStyle(rnd: () => number): Style {
-  const midnight = (rnd() * 5) % 1 >= 0.90;
+  // Keep corners, camera side and ink parameters on their original seed draws.
+  rnd();
   const corners = rnd() < 0.75 ? 'Sharp' : 'Round';
   const pointSeed = rnd();
   const strokeSeed = rnd();
   const viewFromBelow = rnd() < 0.5;
-  const ink = createInk(midnight, pointSeed, strokeSeed, rnd(), rnd());
+  const ink = createInk(pointSeed, strokeSeed, rnd(), rnd());
   return { ink, corners, viewFromBelow };
 }

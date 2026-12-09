@@ -37,7 +37,7 @@ Generation uses randomized backtracking in `generateHive` (`src/hive.ts`):
 
 Style is rolled after the structure, from the same RNG (`pickStyle`):
 
-- Ink uses independent seeded streams for Voronoi points, warp and band width, hatch settings, and gradient-map stops. Midnight keeps its 10% dark-ground roll.
+- Ink uses independent seeded streams for Voronoi points, warp and band width, hatch settings, and gradient-map stops. The harmony rolls Monochrome (40%), Analogous (30%), Complementary (20%), or Triadic (10%). Every harmony uses dark ground.
 - Corners: Sharp 75, Round 25.
 
 ## How it is drawn
@@ -81,7 +81,7 @@ The live view draws the piece in. Stills show the complete piece.
 
 `src/seed.ts` copies that file's seed parsing and sfc32. The contact sheet needs many generators on one page. The bootloader only makes one. Keep the two in sync. A short `?s=` is stripped to hex, sliced to 64 chars, and padded with `0`.
 
-The bootloader publishes Footprint, Symmetry, Density, Ink, Corners, Weaves, and Rarity. Weaves counts cells rendered as separate rod layers. Each weave adds one point up to five, with one additional point at three or more weaves. Midnight adds five points, and Round and Dense add two each. Mirror and Threefold add two points each. Sixfold adds three. Uncommon starts at six points, Rare at ten, and Legendary requires at least fifteen points and two weaves. The contact sheet also shows Topology, Cells, Loops, and Paradoxes as filterable diagnostics.
+The bootloader publishes Footprint, Symmetry, Density, Ink, Corners, Weaves, and Rarity. Weaves counts cells rendered as separate rod layers. Each weave adds one point up to five, with one additional point at three or more weaves. Complementary adds two points and Triadic adds three. Round and Dense add two points each. Mirror and Threefold add two points each. Sixfold adds three. Uncommon starts at six points, Rare at ten, and Legendary requires at least twelve points and two weaves. The contact sheet also shows Topology, Cells, Loops, and Paradoxes as filterable diagnostics.
 
 The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch and can filter by trait. It opens the token page in capture mode for cards near the viewport, then copies its canvas after the bootloader signals capture. The queue keeps one capture frame active at a time.
 
