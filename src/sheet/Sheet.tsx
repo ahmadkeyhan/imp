@@ -28,7 +28,7 @@ const METRICS: Array<keyof SheetMetrics> = [
   'Footprint',
   'Symmetry',
   'Density',
-  'Palette',
+  'Ink',
   'Corners',
   'Weaves',
   'Paradoxes',
@@ -99,7 +99,7 @@ function Thumb({ entry }: { entry: Entry }) {
     const canvas = ref.current;
     if (!canvas) return;
     const token = { ok: true };
-    paintHiveStill(entry.hive.tiles, entry.art.palette, canvas, width, height, token, entry.art.corners === 'Round', entry.art.viewFromBelow);
+    paintHiveStill(entry.hive.tiles, entry.art.ink, canvas, width, height, token, entry.art.corners === 'Round', entry.art.viewFromBelow);
     return () => {
       token.ok = false;
     };
@@ -110,7 +110,7 @@ function Thumb({ entry }: { entry: Entry }) {
       style={{
         width,
         height,
-        background: entry.art.palette.background,
+        background: entry.art.ink.background,
         borderRadius: 4,
       }}
     />
@@ -233,7 +233,7 @@ export default function Sheet() {
                 {entry.metrics.Footprint} · {entry.metrics.Density} · {entry.metrics.Paradoxes} of{' '}
                 {entry.metrics.Loops} loops break
               </span>
-              <span>{entry.metrics.Palette}</span>
+              <span>{entry.metrics.Ink}</span>
               <code>{entry.hash.slice(0, 8)}</code>
             </span>
           </a>

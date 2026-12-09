@@ -20,7 +20,9 @@ import {
 } from 'three';
 import { ART_H, ART_W, TILE_H, TILE_W, measureHive } from './hive.ts';
 import type { Tile } from './hive.ts';
-import type { Palette } from './style.ts';
+import { INK_GLSL, createInkUniforms, faceInkPlacements } from './ink.ts';
+import type { Ink } from './ink.ts';
+import previewUnwrap from './previewUnwrap.json';
 import { DOWN, PX, RIGHT, VIEW, makeSolidCamera, screenToWorld } from './solidView.ts';
 
 // The first joint pops this long after the page is ready.
@@ -111,11 +113,11 @@ function axesFor(u: Vector3): { n: Vector3; b: Vector3 } {
   return { n, b };
 }
 
-function addVert(bucket: Bucket, p: Vector3, normal: Vector3, s: number, t: number): number {
+function addVert(bucket: Bucket, p: Vector3, normal: Vector3, s: number, t: number, cap = false): number {
   const index = bucket.pos.length / 3;
   bucket.pos.push(p.x, p.y, p.z);
   bucket.nrm.push(normal.x, normal.y, normal.z);
-  bucket.section.push(s, t, 1);
+  bucket.section.push(s, t, cap ? 2 : 1);
   return index;
 }
 
@@ -158,10 +160,10 @@ function appendSweep(bucket: Bucket, prof: ProfilePoint[], frames: SweepFrame[],
   }
   if (!endNormal) return;
   const last = frames[frames.length - 1];
-  const center = addVert(bucket, last.p, endNormal, 0, 0);
+  const center = addVert(bucket, last.p, endNormal, 0, 0, true);
   const rim = rings[rings.length - 1].map((vi, i) => {
     const p = new Vector3().fromArray(bucket.pos, vi * 3);
-    return addVert(bucket, p, endNormal, prof[i].a / HUB, prof[i].b / HUB);
+    return addVert(bucket, p, endNormal, prof[i].a / HUB, prof[i].b / HUB, true);
   });
   for (let j = 0; j < count; j++) triOut(bucket, center, rim[j], rim[(j + 1) % count], endNormal);
 }
@@ -258,6 +260,18 @@ const SOLID_VERT = `
   varying vec3 vWorld;
   attribute vec3 beamSection;
   varying vec3 vBeamSection;
+  #ifdef INK_ATLAS
+    attribute vec3 inkAtlas;
+    attribute vec3 inkAtlasEdgeDistance;
+    attribute vec2 inkAtlasNeighbor0;
+    attribute vec2 inkAtlasNeighbor1;
+    attribute vec2 inkAtlasNeighbor2;
+    varying vec3 vInkAtlas;
+    varying vec3 vInkAtlasEdgeDistance;
+    varying vec2 vInkAtlasNeighbor0;
+    varying vec2 vInkAtlasNeighbor1;
+    varying vec2 vInkAtlasNeighbor2;
+  #endif
   #include <clipping_planes_pars_vertex>
   void main() {
     vec4 point = vec4(position, 1.0);
@@ -265,6 +279,13 @@ const SOLID_VERT = `
     vNormal = normalize(mat3(modelMatrix) * normal);
     vWorld = (modelMatrix * point).xyz;
     vBeamSection = beamSection;
+    #ifdef INK_ATLAS
+      vInkAtlas = inkAtlas;
+      vInkAtlasEdgeDistance = inkAtlasEdgeDistance;
+      vInkAtlasNeighbor0 = inkAtlasNeighbor0;
+      vInkAtlasNeighbor1 = inkAtlasNeighbor1;
+      vInkAtlasNeighbor2 = inkAtlasNeighbor2;
+    #endif
     #include <clipping_planes_vertex>
     gl_Position = projectionMatrix * mvPosition;
     vScreenX = gl_Position.x / gl_Position.w;
@@ -275,24 +296,29 @@ const SOLID_FRAG = `
   varying float vScreenX;
   varying vec3 vNormal;
   varying vec3 vWorld;
+  #ifdef INK_ATLAS
+    varying vec3 vInkAtlas;
+    varying vec3 vInkAtlasEdgeDistance;
+    varying vec2 vInkAtlasNeighbor0;
+    varying vec2 vInkAtlasNeighbor1;
+    varying vec2 vInkAtlasNeighbor2;
+  #endif
   uniform vec3 uOrigin;
   uniform vec3 uRight;
   uniform vec3 uDown;
-  uniform float uSpan;
-  uniform vec2 uLightPosition;
+  uniform vec3 uRestView;
+  #ifdef INK_FACE_PLACEMENT
+    uniform vec3 uFaceInkPlacements[6];
+
+    vec2 placeFaceInk(vec2 uv, vec3 placement) {
+      float c = cos(placement.z), s = sin(placement.z);
+      return mat2(c, s, -s, c) * uv + placement.xy;
+    }
+  #endif
+  uniform float uPx;
   uniform vec3 uTop;
-  uniform ivec3 uFaceOrder;
-  uniform float uStudioSide;
-  uniform float uGradientOffset;
-  uniform float uStudioPastel;
-  uniform vec3 uTopMid;
-  uniform vec3 uTopLow;
-  uniform vec3 uWarm;
-  uniform vec3 uBlush;
-  uniform vec3 uCool;
-  uniform vec3 uLow;
-  uniform vec3 uShade;
-  uniform vec3 uBg;
+  uniform float uStudioLight;
+  ${INK_GLSL}
   // Continuation of the beam on either side of each axis.
   uniform float uHasNeg[3];
   uniform float uHasPos[3];
@@ -327,74 +353,55 @@ const SOLID_FRAG = `
     }
   #include <clipping_planes_pars_fragment>
 
-    vec3 toStudioAxes(vec3 world) {
-      // Top, right and left axes point toward the resting camera.
-      vec3 faces = vec3(-world.y, world.x, world.z);
-      return vec3(faces[uFaceOrder.y], -faces[uFaceOrder.x], faces[uFaceOrder.z]);
+  vec2 inkSurfaceUV(vec3 rel, vec3 normal) {
+    if (vBeamSection.z > 1.5) {
+      // The cut is edge-on at rest. Map its exposed surface in its own plane.
+      vec3 alongCut = normalize(cross(uRestView, normal));
+      return vec2(dot(rel, alongCut), dot(rel, uRestView));
     }
 
-  const float SEAM = 4.2;
-
-  // Only enough grain to keep the long gradients from banding. No sine in the
-  // hash: on some graphics chips that draws faint slanted stripes.
-  float grit(vec2 p) {
-    vec3 q = fract(vec3(p.xyx) * 12.0 * 0.1031);
-    q += dot(q, q.yzx + 33.33);
-    return fract((q.x + q.y) * q.z);
+    vec2 uv = vec2(dot(rel, uRight), dot(rel, uDown));
+    vec2 tilt = vec2(dot(normal, uRight), dot(normal, uDown));
+    // Undo the orthographic foreshortening along the face's tilt. This gives
+    // a flat face uniform texel size in its own plane and turns the print at
+    // creases. Cap the stretch where a curved face goes edge-on.
+    float facing = max(abs(dot(normal, uRestView)), 0.46);
+    uv += tilt * (dot(uv, tilt) / (facing * (1.0 + facing)));
+    return uv;
   }
 
   void main() {
     #include <clipping_planes_fragment>
     vec3 n = normalize(vNormal);
     vec3 rel = vWorld - uOrigin;
-    float h = clamp(-dot(rel, uDown) / uSpan + uGradientOffset, -1.0, 1.0);
-    float across = clamp(dot(rel, uRight) / uSpan, -1.0, 1.0);
+    // Paired rod faces share a normal and resting position even across a depth jump.
+    vec2 inkUV = inkSurfaceUV(rel, n) * (uPx / uInkArtWidth);
+    #ifdef INK_FACE_PLACEMENT
+      if (vBeamSection.z < 1.5) {
+        // Flat faces use one chart, including both halves of hidden cuts.
+        // On a rounded bend the normal carries the UV smoothly between charts.
+        vec3 weights = n * n;
+        inkUV = placeFaceInk(inkUV, uFaceInkPlacements[n.x < 0.0 ? 3 : 0]) * weights.x
+              + placeFaceInk(inkUV, uFaceInkPlacements[n.y < 0.0 ? 4 : 1]) * weights.y
+              + placeFaceInk(inkUV, uFaceInkPlacements[n.z < 0.0 ? 5 : 2]) * weights.z;
+      }
+    #endif
+    vec3 pigment = printInk(inkUV);
+    #ifdef INK_ATLAS
+      // Both sides sample both atlas charts at a flat split. Extrapolate the
+      // neighboring chart into the blend so a matching print stays intact.
+      vec3 blend = 1.0 - smoothstep(vec3(0.0), vec3(1.15), vInkAtlasEdgeDistance);
+      vec3 atlas = printInk(vInkAtlas.xy);
+      atlas += printInk(vInkAtlasNeighbor0) * blend.x;
+      atlas += printInk(vInkAtlasNeighbor1) * blend.y;
+      atlas += printInk(vInkAtlasNeighbor2) * blend.z;
+      pigment = mix(pigment, atlas / (1.0 + blend.x + blend.y + blend.z), vInkAtlas.z);
+    #endif
+    vec3 color = pigment * dot(abs(n), vec3(0.86, 1.0, 0.72)) / dot(abs(n), vec3(1.0));
 
-    float topF = smoothstep(0.25, 0.92, abs(n.y));
-    float rightF = smoothstep(0.25, 0.92, abs(n.x));
-    float leftF = smoothstep(0.25, 0.92, abs(n.z));
-    float face = max(topF + rightF + leftF, 0.001);
-
-    // How far from the joint along this arm: 0 at the joint, 1 half way to the next.
     vec3 offset = vWorld - uCenter;
-    vec3 a = abs(offset);
     vec3 an = abs(n);
     int facing = (an.x >= an.y && an.x >= an.z) ? 0 : (an.y >= an.z ? 1 : 2);
-    if (facing == 0) a.x = -1.0;
-    else if (facing == 1) a.y = -1.0;
-    else a.z = -1.0;
-    float reach = max(a.x, max(a.y, a.z));
-    // Neighboring joints meet on a hexagon edge, which crosses a face at a
-    // slant, as near as 4.3 along the arm. Everything that depends on dist must
-    // have settled by then, or it stops short on that slanted line.
-    float dist = clamp((reach - uHalf) / (SEAM - uHalf), 0.0, 1.0);
-
-    vec3 pale = mix(uBg, uTopMid, 0.35);
-
-    // Tops: one long fall of light, cream above, then peach, then a green cast.
-    vec3 top = mix(uTopLow, uTopMid, smoothstep(-0.85, -0.2, h));
-    top = mix(top, mix(uTopMid, uTop, 0.6), smoothstep(-0.15, 0.3, h));
-    top = mix(top, uTop, smoothstep(0.25, 0.85, h));
-
-    // Faces toward the right: rose at the joint, dissolving toward the ground.
-    vec3 warm = mix(uBlush, uWarm, smoothstep(-0.35, 0.7, h));
-    warm = mix(warm, pale, smoothstep(-0.1, 1.0, dist) * 0.12);
-    warm = mix(warm, pale, smoothstep(0.15, -0.75, h) * smoothstep(0.0, 0.9, across) * 0.42);
-    warm = mix(warm, uShade, smoothstep(-0.15, -0.85, across) * 0.75);
-    warm = mix(warm, mix(uLow, pale, 0.3), smoothstep(-0.3, -0.85, h) * 0.7);
-
-    // Faces toward the left: the gradient runs the other way, rose into lilac and blue.
-    vec3 cool = mix(uWarm, uShade, smoothstep(0.45, -0.45, across));
-    cool = mix(mix(pale, uBlush, 0.35), cool, 0.8 + 0.2 * smoothstep(-0.1, 1.0, dist));
-    cool = mix(cool, mix(pale, uBlush, 0.35), smoothstep(-0.1, 0.8, across) * 0.36);
-    cool = mix(cool, uCool, smoothstep(0.05, -0.75, across) * smoothstep(0.75, -0.15, h));
-    cool = mix(cool, mix(uLow, pale, (1.0 - dist) * 0.12), smoothstep(-0.15, -0.7, h));
-    cool = mix(cool, uTop, smoothstep(0.5, 1.0, h) * 0.45);
-
-    vec3 faceWeights = vec3(topF, rightF, leftF);
-    vec3 color = (top * faceWeights[uFaceOrder.x]
-      + warm * faceWeights[uFaceOrder.y]
-      + cool * faceWeights[uFaceOrder.z]) / face;
 
       // Follow the square profile around bends and across the sheared caps.
       float edge = 1.0 - max(abs(vBeamSection.x), abs(vBeamSection.y));
@@ -428,55 +435,11 @@ const SOLID_FRAG = `
       // in depth. Introduce that depth only as orbit reveals the actual geometry.
       vec3 artboard = uRight * dot(rel, uRight) + uDown * dot(rel, uDown);
       vec3 point = mix(artboard, rel, uOrbitAmount);
-      // The studio lights stay fixed as the camera turns.
-      vec3 lightOrigin = point - 24.0 * (uDown * uLightPosition.y + uRight * uLightPosition.x * uStudioSide);
-    #ifndef IRIDESCENT
-    if (uStudioPastel < 0.5) {
-      // Apply the studio reflection only across the rolled edge of the pastel finish.
-      vec3 rim = pow(max(color, vec3(0.0)), vec3(1.38)) * 0.80;
-      rim += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(43.0, 58.0),
-        mix(color, uTop, 0.28) * 0.38, mix(color, uTop, 0.48) * 0.48);
-      rim += panel(lightOrigin, ray, vec3(0.77,0.55,-0.21), vec2(20.0, 44.0),
-        color * 0.32, mix(color, uTop, 0.38) * 0.48);
-      float coverage = clamp(0.5 + edge / width, 0.0, 1.0);
-      color = mix(color, rim, bevel * coverage);
-    } else {
-    #endif
-      // The underside sees the opposite normals and rays. Move the entire
-      // studio rig to that side so the same panels still light the faces.
-      lightOrigin = toStudioAxes(lightOrigin * uStudioSide);
-      ray = toStudioAxes(ray * uStudioSide);
-    #ifdef IRIDESCENT
-      vec3 base = vec3(0.018, 0.020, 0.030);
-      vec3 keyA = vec3(0.24,0.43,0.84), keyB = vec3(0.94,0.62,0.77);
-      vec3 fillA = vec3(0.035,0.055,0.12), fillB = vec3(0.38,0.17,0.74);
-      vec3 sideA = vec3(0.095,0.095,0.22), sideB = vec3(0.70,0.39,0.55);
-      vec3 rimA = vec3(0.24,0.24,0.65), rimB = vec3(0.67,0.23,0.78);
-      vec3 edgeTone = vec3(0.085,0.085,0.105);
-    #else
-      vec3 pastel = color;
-      vec3 base = pastel * 0.72;
-      vec3 keyA = uTopLow * 0.56, keyB = uTop * 0.68;
-      vec3 fillA = uCool * 0.32, fillB = uLow * 0.60;
-      vec3 sideA = uWarm * 0.36, sideB = uBlush * 0.61;
-      vec3 rimA = uLow * 0.34, rimB = uTop * 0.48;
-      vec3 edgeTone = mix(pastel * 0.62, uShade, 0.18);
-    #endif
-      color = base;
-      color += panel(lightOrigin, ray, vec3(-0.65,-0.68,-0.42), vec2(34.0, 43.0), keyA, keyB);
-      color += panel(lightOrigin, ray, vec3(-0.45,0.63,0.64), vec2(19.0, 31.0), fillA, fillB);
-      color += panel(lightOrigin, ray, vec3(0.77,0.55,-0.21), vec2(19.0, 33.0), sideA, sideB);
-      color += panel(lightOrigin, ray, vec3(0.2,-0.65,0.74), vec2(13.0, 63.0), rimA, rimB);
-    #ifndef IRIDESCENT
-      color = mix(pastel, min(color, vec3(1.0)), 0.38);
-    #endif
-      color = mix(edgeTone, color, smoothstep(0.3 * width, 1.25 * width, edge));
-    #ifndef IRIDESCENT
-    }
-    #endif
-
-    vec2 screen = vec2(dot(vWorld, uRight), dot(vWorld, uDown));
-    color += (grit(screen) - 0.5) * 0.012;
+      vec3 reflection = panel(point, ray, vec3(-0.65,-0.68,-0.42), vec2(38.0, 51.0),
+        uTop * 0.05, uTop * 0.14);
+      reflection += panel(point, ray, vec3(0.77,0.55,-0.21), vec2(22.0, 40.0),
+        pigment * 0.03, pigment * 0.10);
+      color = mix(color, min(color + reflection, vec3(1.0)), uStudioLight);
 
     color = mix(color, uTop, uSnap * 0.8);
     gl_FragColor = vec4(color, 1.0);
@@ -501,9 +464,6 @@ const GROUND_FRAG = `
   uniform float uSpan;
   uniform vec3 uBg;
   uniform vec3 uTop;
-  uniform vec3 uWarm;
-  uniform vec3 uCool;
-  uniform vec3 uLow;
   uniform vec3 uGrid;
   uniform vec3 uShade;
   uniform float uField;
@@ -624,7 +584,7 @@ export type SolidHive = {
   tease: Vector2;
   scene: Scene;
   camera: ReturnType<typeof makeSolidCamera>;
-  togglePastelFinish: () => void;
+  toggleStudioLight: () => void;
   groups: Array<{ group: Group }>;
   bases: Vector3[];
   dispose: () => void;
@@ -640,20 +600,30 @@ export type SolidHive = {
 
 type Rod = { mesh: Mesh; axis: 0 | 1 | 2; sign: number; side: number };
 
-export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH = ART_H, round = false, viewFromBelow = false): SolidHive {
+export type InkMapping = 'face' | 'atlas' | 'seamless';
+
+export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H, round = false, viewFromBelow = false, inkMapping: InkMapping = 'seamless'): SolidHive {
   const scene = new Scene();
   const camera = makeSolidCamera(viewW, viewH, viewFromBelow);
   const viewSign = viewFromBelow ? -1 : 1;
   const screenRight = RIGHT.clone().multiplyScalar(viewSign);
-  // Preserve the original resting light for each finish.
-  const studioLight = new Vector2(-0.5, -0.9 * viewSign);
-  const lightPosition = { value: palette.finish === 'iridescent' ? new Vector2() : studioLight.clone() };
-  const restGradientOffset = palette.finish === 'iridescent' ? 0 : -0.21;
-  const gradientOffset = { value: restGradientOffset };
+  const print = createInkUniforms(ink);
+  const studioLight = { value: 1 };
   const origin = screenToWorld(ART_W / 2, ART_H / 2);
   const corners = hexCorners();
   const jointGeo = new BoxGeometry(BEAM, BEAM, BEAM);
   const rodGeo = new BoxGeometry(EXT - BEAM / 2, BEAM, BEAM);
+  const unwrappedGeometries = new Map<Mesh, BufferGeometry>();
+  const connectedUnwrap = inkMapping === 'atlas';
+  const beamDefines = connectedUnwrap ? { INK_ATLAS: 1 } : inkMapping === 'seamless' ? { INK_FACE_PLACEMENT: 1 } : {};
+  if (connectedUnwrap) {
+    // Growing rods use the existing surface mapping until the completed mesh is in place.
+    rodGeo.setAttribute('inkAtlas', new Float32BufferAttribute(rodGeo.attributes.position.count * 3, 3));
+    rodGeo.setAttribute('inkAtlasEdgeDistance', new Float32BufferAttribute(rodGeo.attributes.position.count * 3, 3));
+    for (let edge = 0; edge < 3; edge++) {
+      rodGeo.setAttribute(`inkAtlasNeighbor${edge}`, new Float32BufferAttribute(rodGeo.attributes.position.count * 2, 2));
+    }
+  }
   for (const geo of [jointGeo, rodGeo]) {
     const section = new Float32BufferAttribute(geo.attributes.position.count * 3, 3);
     if (geo === jointGeo) {
@@ -674,13 +644,13 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const parts: Array<{ group: Group; lift: Vector3; rods: Rod[]; elbow: Mesh | null; hub: Mesh | null; index: number }> = [];
   const cutRods = new Map<number, BufferGeometry>();
   const shared = {
+    ...(inkMapping === 'seamless' ? { uFaceInkPlacements: { value: faceInkPlacements(ink) } } : {}),
     uAssembled: { value: true },
     uSnap: { value: 0 },
+    uRestView: { value: VIEW.clone().multiplyScalar(viewSign) },
     uView: { value: VIEW.clone().multiplyScalar(viewSign) },
     uOrbitAmount: { value: 0 },
   };
-  const beamDefines = palette.finish === 'iridescent' ? { IRIDESCENT: 1 } : {};
-  const studioPastel = { value: 1 };
 
   for (let index = 0; index < tiles.length; index++) {
     const tile = tiles[index];
@@ -695,30 +665,19 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
           uOrigin: { value: origin },
           uRight: { value: screenRight },
           uDown: { value: DOWN },
-          uSpan: { value: 20 },
+          uPx: { value: PX },
+          uInkArtWidth: { value: ART_W },
+          ...print.uniforms,
           uHalf: { value: BEAM / 2 },
-          uTopMid: { value: srgb(palette.topMid) },
-          uTopLow: { value: srgb(palette.topLow) },
-          uBlush: { value: srgb(palette.blush) },
           uHasNeg: { value: [0, 1, 2].map((side) => (open[side] ? 1 : 0)) },
           uHasPos: { value: [3, 4, 5].map((side) => (open[side] ? 1 : 0)) },
-          uLightPosition: lightPosition,
-          uTop: { value: srgb(palette.top) },
-          uFaceOrder: { value: palette.faceOrder ?? [0, 1, 2] },
-          uStudioSide: { value: viewSign },
-          uGradientOffset: gradientOffset,
-          uStudioPastel: studioPastel,
-          uWarm: { value: srgb(palette.right) },
-          uCool: { value: srgb(palette.left) },
-          uLow: { value: srgb(palette.low) },
-          uShade: { value: srgb(palette.shade) },
-          uBg: { value: srgb(palette.background) },
+          uTop: { value: srgb(ink.highlight) },
+          uStudioLight: studioLight,
           uCenter: { value: new Vector3() },
           ...shared,
         },
         vertexShader: SOLID_VERT,
         fragmentShader: SOLID_FRAG,
-        defines: beamDefines,
         clipping: true,
         clippingPlanes: clipPlanes(cx, cy, corners),
         // The camera's flipped frustum reverses winding. BackSide keeps the
@@ -797,7 +756,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   const gridGeo = new BufferGeometry();
   gridGeo.setAttribute('position', new Float32BufferAttribute(gridPts, 3));
   const gridMat = new LineDashedMaterial({
-    color: new Color(palette.grid),
+    color: new Color(ink.grid),
     transparent: true,
     opacity: GRID,
     dashSize: 7 / PX,
@@ -829,14 +788,11 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       uRight: { value: RIGHT },
       uDown: { value: DOWN },
       uSpan: { value: viewH / PX / 2 },
-      uBg: { value: srgb(palette.background) },
-      uTop: { value: srgb(palette.top) },
-      uWarm: { value: srgb(palette.right) },
-      uCool: { value: srgb(palette.left) },
-      uLow: { value: srgb(palette.low) },
+      uBg: { value: srgb(ink.background) },
+      uTop: { value: srgb(ink.highlight) },
       uRest: { value: camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse) },
-      uGrid: { value: srgb(palette.grid) },
-      uShade: { value: srgb(palette.shade) },
+      uGrid: { value: srgb(ink.grid) },
+      uShade: { value: srgb(ink.shade) },
       uField: { value: 0 },
       uTime: { value: 0 },
       uPx: { value: PX },
@@ -932,7 +888,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
       geo = buildCutRod(rod.side);
       cutRods.set(rod.side, geo);
     }
-    mesh.geometry = geo;
+    mesh.geometry = unwrappedGeometries.get(mesh) ?? geo;
     mesh.visible = true;
     mesh.position.set(0, 0, 0);
     mesh.rotation.set(0, 0, 0);
@@ -940,6 +896,42 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   };
   for (const part of parts) {
     for (const rod of part.rods) finishRod(rod);
+  }
+  if (connectedUnwrap) {
+    // The rows follow the finished mesh order in the connected unwrap export.
+    groups.forEach(({ group }, partIndex) => {
+      group.children.forEach((child, meshIndex) => {
+        const mesh = child as Mesh;
+        const geometry = mesh.geometry.toNonIndexed();
+        const attribute = new Float32BufferAttribute(geometry.attributes.position.count * 3, 3);
+        const distances = new Float32BufferAttribute(geometry.attributes.position.count * 3, 3);
+        const neighbors = [0, 1, 2].map(() => new Float32BufferAttribute(geometry.attributes.position.count * 2, 2));
+        for (const [triangle, u0, v0, u1, v1, u2, v2, d0, d1, d2, ...neighborUVs] of previewUnwrap[partIndex][meshIndex]) {
+          attribute.setXYZ(triangle * 3, u0, v0, 1);
+          attribute.setXYZ(triangle * 3 + 1, u1, v1, 1);
+          attribute.setXYZ(triangle * 3 + 2, u2, v2, 1);
+          // Across a triangle, distance to an edge interpolates from zero at
+          // its ends to the triangle's altitude at the opposite vertex.
+          const x = d0 < 0 ? 2 : 0;
+          const y = d1 < 0 ? 2 : 0;
+          const z = d2 < 0 ? 2 : 0;
+          distances.setXYZ(triangle * 3, x + Math.max(0, d0), y, z);
+          distances.setXYZ(triangle * 3 + 1, x, y + Math.max(0, d1), z);
+          distances.setXYZ(triangle * 3 + 2, x, y, z + Math.max(0, d2));
+          neighbors.forEach((neighbor, edge) => {
+            for (let vertex = 0; vertex < 3; vertex++) {
+              const offset = edge * 6 + vertex * 2;
+              neighbor.setXY(triangle * 3 + vertex, neighborUVs[offset], neighborUVs[offset + 1]);
+            }
+          });
+        }
+        geometry.setAttribute('inkAtlas', attribute);
+        geometry.setAttribute('inkAtlasEdgeDistance', distances);
+        neighbors.forEach((attribute, edge) => geometry.setAttribute(`inkAtlasNeighbor${edge}`, attribute));
+        mesh.geometry = geometry;
+        unwrappedGeometries.set(mesh, geometry);
+      });
+    });
   }
 
   const assemble = (seconds: number) => {
@@ -998,6 +990,7 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
   };
 
   const tick: SolidHive['tick'] = (live) => {
+    print.setTime(live.time);
     shared.uSnap.value = live.snap;
     groundMat.uniforms.uNight.value = live.night;
     groundMat.uniforms.uField.value = live.field;
@@ -1012,19 +1005,18 @@ export function buildHive(tiles: Tile[], palette: Palette, viewW = ART_W, viewH 
     scene,
     tease: new Vector2(walk.tease.x, walk.tease.y * viewSign),
     camera,
-    togglePastelFinish() {
-      if (palette.finish === 'iridescent') return;
-      studioPastel.value = 1 - studioPastel.value;
-      lightPosition.value.copy(studioLight).multiplyScalar(studioPastel.value);
-      gradientOffset.value = restGradientOffset * studioPastel.value;
+    toggleStudioLight() {
+      studioLight.value = 1 - studioLight.value;
     },
     groups,
     bases,
     dispose: () => {
+      print.map.dispose();
       jointGeo.dispose();
       rodGeo.dispose();
       for (const elbow of elbows.values()) elbow.dispose();
       for (const rod of cutRods.values()) rod.dispose();
+      for (const geometry of unwrappedGeometries.values()) geometry.dispose();
       gridGeo.dispose();
       gridMat.dispose();
       groundGeo.dispose();
@@ -1052,7 +1044,7 @@ function pump() {
 
 export function paintHiveStill(
   tiles: Tile[],
-  palette: Palette,
+  ink: Ink,
   target: HTMLCanvasElement,
   width: number,
   height: number,
@@ -1068,7 +1060,7 @@ export function paintHiveStill(
     shared.setSize(width, height, false);
     shared.setClearColor(0x000000, 0);
     shared.outputColorSpace = SRGBColorSpace;
-    const hive = buildHive(tiles, palette, ART_W, ART_H, round, viewFromBelow);
+    const hive = buildHive(tiles, ink, ART_W, ART_H, round, viewFromBelow);
     shared.render(hive.scene, hive.camera);
     if (token.ok) {
       target.width = Math.round(width * dpr);

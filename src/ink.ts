@@ -1,0 +1,287 @@
+import { Color, DataTexture, LinearFilter, RGBAFormat, SRGBColorSpace, Vector2, Vector3 } from 'three';
+
+// Imp's WebGL adaptation of Propagande's Codrops Ink Shader pipeline.
+// https://tympanus.net/codrops/2026/12/03/procedural-organic-texture/
+const MAX_POINTS = 8;
+const RAMP_SIZE = 1024;
+const TURN = Math.PI * 2;
+
+const HARMONIES = [
+  { name: 'Monochrome', hues: [0] },
+  { name: 'Analogous', hues: [0, -0.09, 0.12] },
+  { name: 'Complementary', hues: [0, 0.5] },
+  { name: 'Triadic', hues: [0, 1 / 3, 2 / 3] },
+] as const;
+
+type Point = { x: number; y: number; drift: number; phase: number; speed: number };
+type Stop = { at: number; rgb: Color };
+type Voronoi = { warp: number; frequency: number; band: number; offset: number; pools: boolean };
+type Stroke = {
+  period: number;
+  slant: number;
+  profile: number;
+  softness: number;
+  curve: number;
+  crossProfile: number;
+  crossStrength: number;
+  breakup: number;
+};
+
+export type Ink = {
+  name: string;
+  background: string;
+  grid: string;
+  highlight: string;
+  shade: string;
+  points: Point[];
+  stops: Stop[];
+  voronoi: Voronoi;
+  stroke: Stroke;
+  grainSeed: number;
+};
+
+function seededStage(seed: number) {
+  let state = Math.floor(seed * 0x100000000);
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let bits = Math.imul(state ^ (state >>> 15), state | 1);
+    bits ^= bits + Math.imul(bits ^ (bits >>> 7), bits | 61);
+    return ((bits ^ (bits >>> 14)) >>> 0) / 0x100000000;
+  };
+}
+
+function between(rnd: () => number, low: number, high: number) {
+  return low + (high - low) * rnd();
+}
+
+export function faceInkPlacements(ink: Ink): Vector3[] {
+  const rnd = seededStage(ink.grainSeed / 256);
+  return Array.from({ length: 6 }, () =>
+    new Vector3(between(rnd, -0.15, 0.15), between(rnd, -0.15, 0.15), between(rnd, -0.35, 0.35)),
+  );
+}
+
+function makePoints(rnd: () => number): Point[] {
+  const count = 4 + Math.floor(rnd() * (MAX_POINTS - 3));
+  const rotation = rnd() * TURN;
+  return Array.from({ length: count }, (_, index) => {
+    const angle = rotation + (index + between(rnd, -0.3, 0.3)) * TURN / (count - 1);
+    const radius = index === 0 ? between(rnd, 0, 0.23) : between(rnd, 0.35, 0.84);
+    return {
+      x: Math.cos(angle) * radius,
+      y: Math.sin(angle) * radius,
+      drift: index < 3 ? between(rnd, 0.008, 0.026) : 0,
+      phase: rnd() * TURN,
+      speed: between(rnd, 0.09, 0.21),
+    };
+  });
+}
+
+function pigment(hue: number, saturation: number, lightness: number) {
+  return new Color().setHSL(hue, saturation, lightness, SRGBColorSpace);
+}
+
+function hex(color: Color) {
+  return '#' + color.getHexString();
+}
+
+export function createInk(midnight: boolean, pointSeed: number, strokeSeed: number, voronoiSeed: number, mapSeed: number): Ink {
+  const field = seededStage(voronoiSeed);
+  const strokes = seededStage(strokeSeed);
+  const ramp = seededStage(mapSeed);
+  const harmony = HARMONIES[Math.floor(ramp() * HARMONIES.length)];
+  const hue = ramp();
+  const accentHue = hue + (harmony.hues[1] ?? 0.035) + between(ramp, -0.022, 0.022);
+  const inkHue = hue + (harmony.hues[2] ?? accentHue - hue + 0.05);
+  const paper = pigment(hue, between(ramp, 0.82, 1), between(ramp, 0.51, 0.68));
+  const accent = pigment(accentHue, between(ramp, 0.78, 1), between(ramp, 0.40, 0.55));
+  const dark = pigment(inkHue, between(ramp, 0.32, 0.72), midnight ? 0.13 : between(ramp, 0.045, 0.095));
+  // Hold paper and ink at the ends. The accent occupies the narrow fringe between them.
+  const stops: Stop[] = [
+    { at: 0, rgb: paper },
+    { at: between(ramp, 0.18, 0.28), rgb: paper },
+    { at: between(ramp, 0.46, 0.55), rgb: accent },
+    { at: between(ramp, 0.76, 0.87), rgb: dark },
+    { at: 1, rgb: dark },
+  ];
+  const stroke = {
+    period: between(strokes, 4.2, 8.4),
+    slant: between(strokes, -0.7, 0.7),
+    profile: between(strokes, 1.5, 3.6),
+    softness: between(strokes, 0.18, 0.32),
+    curve: between(strokes, 0.50, 1.40),
+  };
+  const grainSeed = between(strokes, 31, 231);
+  return {
+    name: midnight ? 'Midnight' : harmony.name,
+    background: hex(pigment(hue + 0.05, 0.22, midnight ? 0.057 : 0.925)),
+    grid: hex(pigment(hue, 0.24, midnight ? 0.34 : 0.78)),
+    highlight: hex(stops[0].rgb),
+    shade: hex(dark),
+    points: makePoints(seededStage(pointSeed)),
+    stops,
+    voronoi: {
+      warp: between(field, 0.13, 0.26),
+      frequency: between(field, 2.1, 3.7),
+      band: between(field, 0.17, 0.31),
+      offset: between(field, 8, 96),
+      pools: field() < 0.32,
+    },
+    stroke: {
+      ...stroke,
+      crossProfile: between(strokes, 1.2, 3.4),
+      crossStrength: between(strokes, 0.30, 0.85),
+      breakup: between(strokes, 0.35, 0.72),
+    },
+    grainSeed,
+  };
+}
+
+export function createInkUniforms(ink: Ink) {
+  const positions = Array.from({ length: MAX_POINTS }, () => new Vector2());
+  const ramp = new Uint8Array(RAMP_SIZE * 4);
+  const color = new Color();
+  let stop = 0;
+  for (let i = 0; i < RAMP_SIZE; i++) {
+    const t = i / (RAMP_SIZE - 1);
+    while (stop < ink.stops.length - 2 && t >= ink.stops[stop + 1].at) stop++;
+    const from = ink.stops[stop];
+    const to = ink.stops[stop + 1];
+    color.copy(from.rgb).lerp(to.rgb, (t - from.at) / (to.at - from.at));
+    color.convertLinearToSRGB();
+    ramp.set([Math.round(color.r * 255), Math.round(color.g * 255), Math.round(color.b * 255), 255], i * 4);
+  }
+  // The existing custom materials write sRGB directly, so the lookup stores sRGB bytes.
+  const map = new DataTexture(ramp, RAMP_SIZE, 1, RGBAFormat);
+  map.minFilter = LinearFilter;
+  map.magFilter = LinearFilter;
+  map.needsUpdate = true;
+
+  const inkTime = { value: 0 };
+  const setTime = (time: number) => {
+    inkTime.value = time;
+    ink.points.forEach(({ x, y, drift, phase, speed }, i) => {
+      const t = time * speed;
+      positions[i].set(
+        x + drift * Math.sin(t + phase),
+        y + drift * Math.sin(t * 0.73 + phase + 2),
+      );
+    });
+  };
+  setTime(0);
+
+  return {
+    map,
+    setTime,
+    uniforms: {
+      uInkMap: { value: map },
+      uInkPoints: { value: positions },
+      uInkPointCount: { value: ink.points.length },
+      uVoronoi: { value: ink.voronoi },
+      uStroke: { value: ink.stroke },
+      uGrainSeed: { value: ink.grainSeed },
+      uInkTime: inkTime,
+    },
+  };
+}
+
+export const INK_GLSL = `
+  struct VoronoiSettings { float warp; float frequency; float band; float offset; bool pools; };
+  struct StrokeSettings {
+    float period; float slant; float profile; float softness; float curve;
+    float crossProfile; float crossStrength; float breakup;
+  };
+
+  uniform sampler2D uInkMap;
+  uniform vec2 uInkPoints[${MAX_POINTS}];
+  uniform int uInkPointCount;
+  uniform VoronoiSettings uVoronoi;
+  uniform StrokeSettings uStroke;
+  uniform float uGrainSeed;
+  uniform float uInkTime;
+  uniform float uInkArtWidth;
+
+  float inkHash(vec2 point) {
+    vec3 p = fract(point.xyx * 0.1031);
+    p += dot(p, p.yzx + 33.33);
+    return fract((p.x + p.y) * p.z);
+  }
+
+  float inkNoise(vec2 point) {
+    vec2 cell = floor(point);
+    vec2 f = fract(point);
+    f = f * f * (3.0 - 2.0 * f);
+    return mix(mix(inkHash(cell), inkHash(cell + vec2(1, 0)), f.x),
+      mix(inkHash(cell + vec2(0, 1)), inkHash(cell + vec2(1, 1)), f.x), f.y);
+  }
+
+  float voronoiBand(vec2 point) {
+    vec2 nearest = vec2(100.0);
+    for (int i = 0; i < ${MAX_POINTS}; i++) {
+      if (i >= uInkPointCount) break;
+      vec2 offset = point - uInkPoints[i];
+      float distanceSquared = dot(offset, offset);
+      nearest = vec2(min(nearest.x, distanceSquared), min(nearest.y, max(nearest.x, distanceSquared)));
+    }
+    float border = sqrt(nearest.y) - sqrt(nearest.x);
+    if (uVoronoi.pools) return smoothstep(uVoronoi.band * 0.20, uVoronoi.band, border);
+    return 1.0 - smoothstep(0.018, uVoronoi.band, border);
+  }
+
+  float inkField(vec2 point) {
+    vec2 p = point * uVoronoi.frequency + uVoronoi.offset + vec2(0.018, -0.013) * uInkTime;
+    vec2 warp = vec2(inkNoise(p), inkNoise(p + vec2(17.3, -9.1))) - 0.5;
+    vec2 bent = point + warp * uVoronoi.warp;
+    // Soften the large shapes before adding any fine texture.
+    vec2 tap = vec2(uVoronoi.band * 0.12, 0.0);
+    float blurred = voronoiBand(bent) * 0.40;
+    blurred += 0.15 * (voronoiBand(bent - tap.xy) + voronoiBand(bent + tap.xy)
+                    + voronoiBand(bent - tap.yx) + voronoiBand(bent + tap.yx));
+    return clamp((blurred - 0.035) / 0.93, 0.0, 1.0);
+  }
+
+  float hatch(vec2 point) {
+    vec2 phase = vec2(point.x + point.y * uStroke.slant,
+      (point.y + 0.28 * point.x) * (1.18 + uStroke.curve * point.x)) * (uInkArtWidth / uStroke.period);
+    vec2 footprint = fwidth(phase);
+    vec2 waves = sin(fract(phase) * 3.14159265);
+    vec2 profile = vec2(uStroke.profile, uStroke.crossProfile);
+    waves = pow(max(waves, 0.0), profile);
+    // Average away strokes narrower than a pixel in thumbnails or at grazing angles.
+    waves = mix(waves, inversesqrt(1.0 + 1.55 * profile),
+      smoothstep(vec2(0.32), vec2(0.85), footprint));
+    return waves.x * mix(1.0, waves.y, uStroke.crossStrength);
+  }
+
+  vec3 printInk(vec2 point) {
+    float field = inkField(point);
+    vec2 art = point * (uInkArtWidth * 1.35);
+    float sampleWidth = max(fwidth(art.x), fwidth(art.y));
+    vec2 cell = floor(art + vec2(uGrainSeed, 41.37));
+    float hash = inkHash(cell);
+    float filtered = smoothstep(1.15, 3.4, sampleWidth);
+    float grain = mix(hash, 0.5, filtered);
+    float whiteNoise = mix(inkHash(cell + vec2(93.0, -37.0)), 0.5, filtered);
+    float hatchMask = smoothstep(0.25, 0.75,
+      inkNoise(point * 2.7 + uVoronoi.offset + vec2(0.022, 0.011) * uInkTime));
+    float grainMask = smoothstep(0.24, 0.78,
+      inkNoise(point * 1.8 + vec2(41.0, uVoronoi.offset) + vec2(-0.014, 0.031) * uInkTime));
+
+    // Ink depth fills the stroke profiles. Multiplicative noise breaks up
+    // their shoulders while leaving the low threshold at each core intact.
+    float depth = clamp(field * 1.12 + 0.17 * hatchMask - 0.13 - 0.14 * grain, 0.0, 1.0);
+    float threshold = hatch(point) * mix(0.80 - uStroke.breakup, 1.02, whiteNoise);
+    float engraved = smoothstep(threshold, threshold + uStroke.softness, depth);
+    float hatchCoverage = mix(field, engraved, hatchMask * 0.82);
+
+    // Paper grain is a separate exposure to the field. The same grain signal
+    // dithers the transition between the two layers.
+    float lifted = clamp(field + (grainMask - 0.4) * 0.24, 0.0, 1.0);
+    float stipple = smoothstep(0.13, 0.94, lifted * mix(0.29, 1.69, grain));
+    float grainCoverage = mix(field, stipple, 0.62 + 0.36 * grainMask);
+    float grainWeight = clamp(0.14 + 0.58 * grainMask + 0.22 * field + (grain - 0.5) * 0.24, 0.0, 1.0);
+    float tone = mix(hatchCoverage, grainCoverage, grainWeight);
+    float x = (0.5 + tone * ${RAMP_SIZE - 1}.0) / ${RAMP_SIZE}.0;
+    return texture2D(uInkMap, vec2(x, 0.5)).rgb;
+  }
+`;

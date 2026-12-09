@@ -6,7 +6,7 @@ type Traits = {
   Footprint: string;
   Symmetry: string;
   Density: string;
-  Palette: string;
+  Ink: string;
   Corners: string;
   Weaves: number;
 };
@@ -16,7 +16,7 @@ const symmetryPoints: Record<string, number> = { None: 0, Mirror: 2, Threefold: 
 
 function rarityScore(traits: Traits): number {
   return symmetryPoints[traits.Symmetry]
-    + (traits.Palette === 'Midnight' ? 5 : 0) + (traits.Corners === 'Round' ? 2 : 0)
+    + (traits.Ink === 'Midnight' ? 5 : 0) + (traits.Corners === 'Round' ? 2 : 0)
     + (traits.Density === 'Dense' ? 2 : 0)
     + Math.min(traits.Weaves, 5) + (traits.Weaves >= 3 ? 1 : 0);
 }
@@ -28,7 +28,7 @@ export function hiveFeatures(hive: Hive, style: Style, measure = measureHive(hiv
     Footprint: hive.footprint,
     Symmetry: measure.symmetry,
     Density: hive.density,
-    Palette: style.palette.name,
+    Ink: style.ink.name,
     Corners: style.corners,
     Weaves: hive.tiles.filter(tile => tile.layers.length > 1).length,
   };

@@ -123,7 +123,7 @@ export function HiveMark({ tiles, art, width, height, style }: {
   style?: CSSProperties;
 }) {
   const mark = useMemo(() => markOf(tiles), [tiles]);
-  const stroke = art.palette.mark;
+  const stroke = art.ink.shade;
   const weight = Math.max(0.9, mark.r / 16);
 
   return (

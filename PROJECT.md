@@ -37,7 +37,7 @@ Generation uses randomized backtracking in `generateHive` (`src/hive.ts`):
 
 Style is rolled after the structure, from the same RNG (`pickStyle`):
 
-- Palette: Midnight 10%, and Peach, Rose, Mist, Citron and Iris 18% each.
+- Ink uses independent seeded streams for Voronoi points, warp and band width, hatch settings, and gradient-map stops. Midnight keeps its 10% dark-ground roll.
 - Corners: Sharp 75, Round 25.
 
 ## How it is drawn
@@ -56,17 +56,9 @@ Joints:
 - Round trait, and exactly two arms on different axes: one swept elbow. Square profile, hard edges, no bevel. Outer radius is `BEAM` + 0.22, inner radius 0.22, because inner = outer − beam. The arc center is `BEND * (u + v)`, not the origin, so the tangent at each end matches the arm. 8 steps.
 - The corners trait is per hive, not per joint. A Round hive still keeps every 3-or-more joint sharp.
 
-Light and color (beam fragment shader), after the soft isometric reference:
+The beam shader adapts the [Propagande ink pipeline](https://tympanus.net/codrops/2026/12/03/procedural-organic-texture/) to the existing WebGL renderer. It softens the warped Voronoi field before adding detail. Ink depth fills eased straight and curved hatching, while a separate mask controls the paper grain. A seeded hash breaks up the strokes and dithers the blend between engraving and stipple before the tone samples the gradient map. Capture and contact-sheet renders use time zero. Live prints drift slowly, with reduced motion holding the print still.
 
-- Tops: one long vertical gradient, `topLow` to `topMid` to `top`.
-- Faces toward the right: `blush` to `right`, fading toward the ground along each arm and low on the right side.
-- Faces toward the left: `right` to `shade`, into `left` (blue) on the left side and `low` (mint) at the bottom.
-- Inner corners: tops take a soft `shade` shadow. No color is painted into corners.
-- Anything shaded by distance from a joint must settle by `SEAM` (4.2 along the arm). The hexagon clip crosses faces at a slant from 4.3, and a later fade shows there as a cut.
-- Gradients follow the joint, so they stay on the beams in the 3D view.
-- Grit is only 0.012, enough to stop banding.
-- Midnight beams reflect fixed colored studio panels. Orbiting changes which panel each face catches. Reflections span the hex seams in the resting view.
-- The ground is flat `background`.
+The print maps each beam face in its own plane by undoing foreshortening from the resting camera. Each face orientation gets a seeded placement of the same ink. Rounded elbows blend those placements as the surface normal turns. At a hidden cut, the two halves share the same face coordinates despite the depth gap. The exposed cut cap has its own planar coordinates. Fixed studio reflections use the resting projection until the orbit introduces depth. The ground stays flat in stills.
 
 The dashed hex grid is off (`GRID = 0`). The live view draws the piece in; stills are whole.
 
@@ -80,7 +72,7 @@ The dashed hex grid is off (`GRID = 0`). The live view draws the piece in; still
 - No walking light on the beams. It was removed on purpose.
 - Orbit: drag to leave the `(1, -1, 1)` view. Joints move to their walked 3D positions. The angled faces remain part of the rods as impossible joins open. On release, the camera springs back and plays the reveal's snap flash once it settles.
 - Space or double-click plays the reveal. One small turn plays by itself after 7 s, as the only hint.
-- `D` or `?dusk=1`: dark ground, same beams. `F`: fullscreen.
+- `D` or `?dusk=1`: dark ground. `B` toggles studio reflections. `F` enters or leaves fullscreen.
 - Reduced motion: no swell or unprompted turn. Drag still works.
 - With `?c=true` all of this is off. No random numbers were added, so seeds give the same pieces.
 
@@ -90,7 +82,7 @@ The dashed hex grid is off (`GRID = 0`). The live view draws the piece in; still
 
 `src/seed.ts` copies that file's seed parsing and sfc32. The contact sheet needs many generators on one page. The bootloader only makes one. Keep the two in sync. A short `?s=` is stripped to hex, sliced to 64 chars, and padded with `0`.
 
-The bootloader publishes Footprint, Symmetry, Density, Palette, Corners, Weaves, and Rarity. Weaves counts cells rendered as separate rod layers. Each weave adds one point up to five, with one additional point at three or more weaves. Midnight adds five points, and Round and Dense add two each. Mirror and Threefold add two points each. Sixfold adds three. Uncommon starts at six points, Rare at ten, and Legendary requires at least fifteen points and two weaves. The contact sheet also shows Topology, Cells, Loops, and Paradoxes as filterable diagnostics.
+The bootloader publishes Footprint, Symmetry, Density, Ink, Corners, Weaves, and Rarity. Weaves counts cells rendered as separate rod layers. Each weave adds one point up to five, with one additional point at three or more weaves. Midnight adds five points, and Round and Dense add two each. Mirror and Threefold add two points each. Sixfold adds three. Uncommon starts at six points, Rare at ten, and Legendary requires at least fifteen points and two weaves. The contact sheet also shows Topology, Cells, Loops, and Paradoxes as filterable diagnostics.
 
 The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch, paints thumbnails through one shared `WebGLRenderer` (`paintHiveStill`), and can filter by trait. One context per hive would exhaust the browser.
 
@@ -99,10 +91,11 @@ The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch, paints thumbn
 | Path | Role |
 | --- | --- |
 | `src/hive.ts` | Board, search, tiles, measure, topology names |
-| `src/style.ts` | Palettes, corners trait, `pickStyle` |
+| `src/style.ts` | Ink and corner seed rolls, `pickStyle` |
 | `src/features.ts` | Trait record for the bootloader and the sheet |
 | `src/solidView.ts` | Camera, screen axes, pixels per world unit |
-| `src/solidScene.ts` | Beams, elbows, grit shader, ground, grid, stills |
+| `src/ink.ts` | Seeded ink settings, gradient map and print shader |
+| `src/solidScene.ts` | Beam and elbow meshes, seam-safe lighting, ground, grid, stills |
 | `src/HiveThree.tsx` | Canvas, build and orbit timing |
 | `src/App.tsx` | Boot, generate, publish features, mount the view |
 | `src/HiveMark.tsx` | Unused 2D mark |

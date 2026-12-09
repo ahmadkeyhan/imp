@@ -2,8 +2,9 @@ import { useLayoutEffect, useRef } from 'react';
 import type { CSSProperties } from 'react';
 import { WebGLRenderer, SRGBColorSpace } from 'three';
 import type { Tile } from './hive.ts';
-import type { Palette } from './style.ts';
+import type { Ink } from './ink.ts';
 import { buildHive, REST_ANGLE } from './solidScene.ts';
+import type { InkMapping } from './solidScene.ts';
 import { ease, frameScale, FULL_REVEAL_HOLD, revealTurn } from './solidView.ts';
 import type { createTokenGif } from './tokenGif.ts';
 
@@ -15,9 +16,9 @@ const SETTLE_SPEED = 0.12;
 
 const clamp = (v: number, limit: number) => Math.min(limit, Math.max(-limit, v));
 
-export function HiveThree({ tiles, palette, round = false, viewFromBelow = false, width, height, animate = false, style }: {
+export function HiveThree({ tiles, ink, round = false, viewFromBelow = false, width, height, animate = false, inkMapping = 'seamless', style }: {
   tiles: Tile[];
-  palette: Palette;
+  ink: Ink;
   /** Round the two-arm corners. Joints of three or more stay sharp boxes. */
   round?: boolean;
   viewFromBelow?: boolean;
@@ -25,6 +26,7 @@ export function HiveThree({ tiles, palette, round = false, viewFromBelow = false
   height: number;
   /** The live piece: rise, light, comb and orbit. Off for capture. */
   animate?: boolean;
+  inkMapping?: InkMapping;
   style?: CSSProperties;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -47,7 +49,7 @@ export function HiveThree({ tiles, palette, round = false, viewFromBelow = false
     host.appendChild(renderer.domElement);
 
     const scale = frameScale(width, height);
-    const hive = buildHive(tiles, palette, width / scale, height / scale, round, viewFromBelow);
+    const hive = buildHive(tiles, ink, width / scale, height / scale, round, viewFromBelow, inkMapping);
     bornRef.current ??= performance.now();
     const born = bornRef.current;
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -130,7 +132,7 @@ export function HiveThree({ tiles, palette, round = false, viewFromBelow = false
       }
       if (animate) {
         hive.tick({
-          time: calm && !recording ? 0 : time,
+          time: recording ? (now - recording.start) / 1000 : calm ? 0 : time,
           field: recording ? 0 : ease((time - 0.5) / 2.2) * (1 - amount * 0.65),
           night: (nightRef.current += ((duskRef.current ? 1 : 0) - nightRef.current) * Math.min(1, dt * 4)),
           snap: Math.exp(-(time - snapAt) * 4.5),
@@ -176,7 +178,7 @@ export function HiveThree({ tiles, palette, round = false, viewFromBelow = false
         void import('./tokenGif.ts')
           .then(({ createTokenGif, GIF_FRAME_COUNT, GIF_FRAME_MS }) => {
             if (disposed || drag) return;
-            const gif = createTokenGif(renderer.domElement, palette.background);
+            const gif = createTokenGif(renderer.domElement, ink.background);
             const start = performance.now();
             recording = { gif, start, frame: 0, frameCount: GIF_FRAME_COUNT, frameMs: GIF_FRAME_MS };
             buildRef.current = { from: start - born, done: false };
@@ -201,7 +203,7 @@ export function HiveThree({ tiles, palette, round = false, viewFromBelow = false
       } else if (key === 'd') {
         duskRef.current = !duskRef.current;
       } else if (key === 'b' && !event.repeat) {
-        hive.togglePastelFinish();
+        hive.toggleStudioLight();
       } else if (key === 'f') {
         if (document.fullscreenElement) void document.exitFullscreen();
         else void document.documentElement.requestFullscreen?.().catch(() => {});
@@ -259,7 +261,7 @@ export function HiveThree({ tiles, palette, round = false, viewFromBelow = false
       renderer.dispose();
       renderer.forceContextLoss();
     };
-  }, [tiles, palette, round, viewFromBelow, width, height, animate]);
+  }, [tiles, ink, round, viewFromBelow, width, height, animate, inkMapping]);
 
   return <div ref={hostRef} style={{ width, height, ...style }} />;
 }
