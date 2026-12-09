@@ -58,7 +58,7 @@ Joints:
 
 The beam shader adapts the [Propagande ink pipeline](https://tympanus.net/codrops/2026/12/03/procedural-organic-texture/) to the existing WebGL renderer. It softens the warped Voronoi field before adding detail. Ink depth fills eased straight and curved hatching, while a separate mask controls the paper grain. A seeded hash breaks up the strokes and dithers the blend between engraving and stipple before the tone samples the gradient map. Capture and contact-sheet renders use time zero. Live prints drift slowly, with reduced motion holding the print still.
 
-The print maps each beam face in its own plane by undoing foreshortening from the resting camera. Each face orientation gets a seeded placement of the same ink. Rounded elbows blend those placements as the surface normal turns. At a hidden cut, the two halves share the same face coordinates despite the depth gap. The exposed cut cap has its own planar coordinates. Fixed studio reflections use the resting projection until the orbit introduces depth.
+The print maps each beam face in its own plane by undoing foreshortening from the resting camera. Each connected coplanar surface gets a seeded placement of the same ink, and stacked weave layers get separate placements where they cross. Rounded elbows blend those placements as the surface normal turns. At a hidden cut, the two halves share the same face coordinates despite the depth gap. The exposed cut cap has its own planar coordinates. Fixed studio reflections use the resting projection until the orbit introduces depth.
 
 The live view draws the piece in. Stills show the complete piece.
 

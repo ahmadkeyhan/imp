@@ -55,10 +55,10 @@ function between(rnd: () => number, low: number, high: number) {
   return low + (high - low) * rnd();
 }
 
-export function faceInkPlacements(ink: Ink): Vector3[] {
+export function faceInkPlacements(ink: Ink, count: number): Vector3[] {
   const rnd = seededStage(ink.grainSeed / 256);
-  return Array.from({ length: 6 }, () =>
-    new Vector3(between(rnd, -0.15, 0.15), between(rnd, -0.15, 0.15), between(rnd, -0.35, 0.35)),
+  return Array.from({ length: count }, () =>
+    new Vector3(between(rnd, -0.36, 0.36), between(rnd, -0.36, 0.36), between(rnd, -0.35, 0.35)),
   );
 }
 

@@ -381,7 +381,7 @@ const SOLID_FRAG = `
               + placeFaceInk(inkUV, uFaceInkPlacements[n.z < 0.0 ? 5 : 2]) * weights.z;
       }
     #endif
-    const float beamInkScale = 1.20;
+    const float beamInkScale = 1.00;
     vec3 pigment = printInk(inkUV * beamInkScale);
     #ifdef INK_ATLAS
       // Both sides sample both atlas charts at a flat split. Extrapolate the
@@ -574,6 +574,50 @@ export type SolidHive = {
 
 type Rod = { mesh: Mesh; axis: 0 | 1 | 2; sign: number; side: number };
 
+type BeamLayer = { index: number; mask: string };
+
+function connectedFacePlacements(layers: BeamLayer[], neighbor: (tile: number, side: number) => number, ink: Ink) {
+  const faceCount = 6;
+  const links = new Map<string, number>();
+  layers.forEach(({ index, mask }, layer) => {
+    for (let side = 0; side < faceCount; side++) {
+      if (mask[side] === '1') links.set(`${index}:${side}`, layer);
+    }
+  });
+
+  const roots = Array.from({ length: layers.length * faceCount }, (_, index) => index);
+  const root = (index: number): number => {
+    while (index !== roots[index]) {
+      roots[index] = roots[roots[index]];
+      index = roots[index];
+    }
+    return index;
+  };
+
+  layers.forEach(({ index, mask }, layer) => {
+    for (let side = 0; side < faceCount; side++) {
+      if (mask[side] !== '1') continue;
+      const opposite = (side + 3) % faceCount;
+      const next = links.get(`${neighbor(index, side)}:${opposite}`);
+      if (next === undefined || next <= layer) continue;
+
+      // Only the four long faces continue across the cut. The opposite
+      // arm belongs to this connection's layer, even at a stacked joint.
+      for (let face = 0; face < faceCount; face++) {
+        if (face % 3 === RODS[side].axis) continue;
+        const a = root(layer * faceCount + face);
+        const b = root(next * faceCount + face);
+        roots[Math.max(a, b)] = Math.min(a, b);
+      }
+    }
+  });
+
+  const placements = faceInkPlacements(ink, roots.length);
+  return layers.map((_, layer) => Array.from({ length: faceCount }, (_, face) =>
+    placements[root(layer * faceCount + face)],
+  ));
+}
+
 export type InkMapping = 'face' | 'atlas' | 'seamless' | 'strokes';
 
 export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H, round = false, viewFromBelow = false, inkMapping: InkMapping = 'seamless'): SolidHive {
@@ -621,10 +665,9 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
   // step is 12 units along one world axis. The flat position differs from this
   // only along VIEW, until a loop closes: that last beam cannot meet.
   const walk = walkJoints(tiles, measure.order);
-  const parts: Array<{ group: Group; lift: Vector3; rods: Rod[]; elbow: Mesh | null; hub: Mesh | null; index: number }> = [];
+  const parts: Array<BeamLayer & { group: Group; lift: Vector3; rods: Rod[]; elbow: Mesh | null; hub: Mesh | null }> = [];
   const cutRods = new Map<number, BufferGeometry>();
   const shared = {
-    ...(facePlacement ? { uFaceInkPlacements: { value: faceInkPlacements(ink) } } : {}),
     uAssembled: { value: true },
     uSnap: { value: 0 },
     uRestView: { value: VIEW.clone().multiplyScalar(viewSign) },
@@ -685,7 +728,7 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
       const separation = (layer - (tile.layers.length - 1) / 2) * BEAM * 2 * viewSign;
       group.position.copy(screenToWorld(cx, cy)).addScaledVector(VIEW, separation);
       material.uniforms.uCenter.value = group.position;
-      const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index };
+      const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index, mask };
       if (roundedArms) {
         let elbow = elbows.get(mask);
         if (!elbow) {
@@ -713,6 +756,13 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
       scene.add(group);
       groups.push({ group });
     }
+  }
+
+  if (facePlacement) {
+    connectedFacePlacements(parts, walk.neighbor, ink).forEach((value, index) => {
+      // The hub, elbow and rods read the same uniform object for this layer.
+      materials[index].uniforms.uFaceInkPlacements = { value };
+    });
   }
 
   const camRight = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
