@@ -436,8 +436,11 @@ const SOLID_FRAG = `
     // endpoint. Sheared caps add no stroke, so a hidden cut stays hidden.
     if (vBeamSection.z < 1.5) {
       float silhouette = 1.0 - smoothstep(-0.12, 0.12, dot(-edgeInward, uView));
-      float pixelWidth = max(length(edgeGradient), 0.0001);
-      float stroke = 1.0 - smoothstep(0.9, mix(1.8, 2.5, silhouette), edge / pixelWidth);
+      // The stroke is a fraction of the beam half-width. Screen derivatives
+      // only soften the boundary, so the line scales with the structure.
+      float strokeWidth = mix(0.068, 0.103, silhouette);
+      float feather = max(length(edgeGradient) * 0.5, 0.0001);
+      float stroke = 1.0 - smoothstep(strokeWidth - feather, strokeWidth + feather, edge);
       if (stroke > 0.0) {
         // Sample the print's ramp so a dark outline can turn light over dark ink.
         vec3 paper = inkColor(0.0);
