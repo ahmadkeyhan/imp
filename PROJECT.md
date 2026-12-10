@@ -44,7 +44,7 @@ Style is rolled after the structure, from the same RNG (`pickStyle`):
 
 Orthographic camera in `src/solidView.ts`. View `(1, -1, 1)`. Screen right `(1, 0, -1)`. Screen down `(1, 2, 1)`. `PX` is about 14.14 art pixels per world unit (`TILE_W = 160`, reach 6).
 
-Artboard is 640 by `800 * sin(60°)`. The hive sits inside the window with 6% padding (`frameScale`). The ground is a plane in the scene that uses ink from the same seed at lower contrast.
+Artboard is 640 by `800 * sin(60°)`. The hive sits inside the window with 6% padding (`frameScale`). The scene uses a solid dark background tinted by the ink seed.
 
 `top` is less than `bottom` on the camera, so camera-up points down the artboard. That flip reverses winding. The beam material uses `side: BackSide` so a normal outward mesh still shows. Do not "fix" the winding without flipping the camera back.
 
@@ -71,7 +71,7 @@ The live view draws the piece in. Stills show the complete piece.
 - No walking light on the beams. It was removed on purpose.
 - Orbit: drag to leave the `(1, -1, 1)` view. Joints move to their walked 3D positions. The angled faces remain part of the rods as impossible joins open. On release, the camera springs back and plays the reveal's snap flash once it settles.
 - Space or double-click plays the reveal. One small turn plays by itself after 7 s, as the only hint.
-- `D` or `?dusk=1`: dark ground. `B` toggles studio reflections. `F` enters or leaves fullscreen.
+- `D` or `?dusk=1` darkens the background. `B` toggles studio reflections. `F` enters or leaves fullscreen.
 - Reduced motion: no ink drift or unprompted turn. Drag still works.
 - With `?c=true` all of this is off. No random numbers were added, so seeds give the same pieces.
 

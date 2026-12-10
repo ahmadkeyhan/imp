@@ -2,7 +2,7 @@ import {
   BoxGeometry,
   BackSide,
   BufferGeometry,
-  DoubleSide,
+  Color,
   Float32BufferAttribute,
   Group,
   Mesh,
@@ -459,49 +459,6 @@ const SOLID_FRAG = `
   }
 `;
 
-const GROUND_VERT = `
-  varying vec3 vWorld;
-  // The resting camera. The ground ignores the orbit, so it never shows an edge.
-  uniform mat4 uRest;
-  void main() {
-    vWorld = position;
-    gl_Position = uRest * vec4(position, 1.0);
-  }
-`;
-
-const GROUND_FRAG = `
-  varying vec3 vWorld;
-  uniform vec3 uOrigin;
-  uniform vec3 uRight;
-  uniform vec3 uDown;
-  uniform float uPx;
-  uniform float uSpan;
-  uniform vec3 uBg;
-  uniform float uNight;
-  ${INK_GLSL}
-
-  void main() {
-    vec3 rel = vWorld - uOrigin;
-    vec3 color = uBg;
-    if (uNight > 0.0) {
-      // Dusk: only the ground goes dark. The beams keep their colors and glow against it.
-      float halo = exp(-dot(rel, rel) / (uSpan * uSpan * 0.45));
-      #ifdef STROKE_PREVIEW
-        vec3 dusk = mix(vec3(0.09), vec3(0.19), halo);
-      #else
-        vec3 dusk = mix(vec3(0.075, 0.066, 0.13), vec3(0.19, 0.15, 0.25), halo);
-      #endif
-      color = mix(color, dusk, uNight);
-    }
-    vec2 paperUV = vec2(dot(rel, uRight), dot(rel, uDown)) * (0.92 * uPx / uInkArtWidth);
-    vec3 ink = printInk(paperUV);
-    float lightness = max(color.r, max(color.g, color.b));
-    float strength = mix(0.14, 0.27, smoothstep(0.10, 0.65, lightness));
-    color = mix(color, ink, strength);
-    gl_FragColor = vec4(color, 1.0);
-  }
-`;
-
 function srgb(hex: string): Vector3 {
   const tone = Number.parseInt(hex.slice(1), 16);
   return new Vector3(((tone >> 16) & 255) / 255, ((tone >> 8) & 255) / 255, (tone & 255) / 255);
@@ -630,6 +587,10 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
   const viewSign = viewFromBelow ? -1 : 1;
   const screenRight = RIGHT.clone().multiplyScalar(viewSign);
   const strokePreview = inkMapping === 'strokes';
+  const groundColor = new Color(strokePreview ? STROKE_PREVIEW_BACKGROUND : ink.background);
+  const duskColor = new Color(strokePreview ? '#080808' : '#08070d');
+  const background = groundColor.clone();
+  scene.background = background;
   const print = createInkUniforms(ink, !strokePreview);
   const studioLight = { value: 1 };
   const origin = screenToWorld(ART_W / 2, ART_H / 2);
@@ -768,44 +729,6 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
       materials[index].uniforms.uFaceInkPlacements = { value };
     });
   }
-
-  const camRight = new Vector3().setFromMatrixColumn(camera.matrixWorld, 0);
-  const camDown = new Vector3().setFromMatrixColumn(camera.matrixWorld, 1);
-  const camBack = new Vector3().setFromMatrixColumn(camera.matrixWorld, 2);
-  const groundCenter = camera.position.clone().addScaledVector(camBack, -40);
-  const halfW = (viewW / PX) * 0.51;
-  const halfH = (viewH / PX) * 0.51;
-  const groundPts: number[] = [];
-  for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]] as const) {
-    const point = groundCenter.clone().addScaledVector(camRight, sx * halfW).addScaledVector(camDown, sy * halfH);
-    groundPts.push(point.x, point.y, point.z);
-  }
-  const groundGeo = new BufferGeometry();
-  groundGeo.setAttribute('position', new Float32BufferAttribute(groundPts, 3));
-  groundGeo.setIndex([0, 1, 2, 0, 2, 3]);
-  const groundMat = new ShaderMaterial({
-    uniforms: {
-      uOrigin: { value: origin },
-      uRight: { value: screenRight },
-      uDown: { value: DOWN },
-      uPx: { value: PX },
-      uInkArtWidth: { value: ART_W },
-      ...print.uniforms,
-      uSpan: { value: viewH / PX / 2 },
-      uBg: { value: srgb(strokePreview ? STROKE_PREVIEW_BACKGROUND : ink.background) },
-      uRest: { value: camera.projectionMatrix.clone().multiply(camera.matrixWorldInverse) },
-      uNight: { value: 0 },
-    },
-    defines: { INK_BACKDROP: 1, ...(strokePreview && { STROKE_PREVIEW: 1 }) },
-    vertexShader: GROUND_VERT,
-    fragmentShader: GROUND_FRAG,
-    side: DoubleSide,
-    depthWrite: false,
-  });
-  const ground = new Mesh(groundGeo, groundMat);
-  ground.frustumCulled = false;
-  ground.renderOrder = -1;
-  scene.add(ground);
 
   // The orbit turns about the middle of the real object and backs off to fit it.
   const rest = { position: camera.position.clone(), up: camera.up.clone() };
@@ -988,7 +911,7 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
   const tick: SolidHive['tick'] = (live) => {
     print.setTime(live.time);
     shared.uSnap.value = live.snap;
-    groundMat.uniforms.uNight.value = live.night;
+    background.lerpColors(groundColor, duskColor, live.night);
   };
 
   return {
@@ -1011,8 +934,6 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
       for (const elbow of elbows.values()) elbow.dispose();
       for (const rod of cutRods.values()) rod.dispose();
       for (const geometry of unwrappedGeometries.values()) geometry.dispose();
-      groundGeo.dispose();
-      groundMat.dispose();
       for (const material of [...materials, ...cuts]) material.dispose();
     },
   };

@@ -5,6 +5,7 @@ import { Color, DataTexture, LinearFilter, RGBAFormat, SRGBColorSpace, Vector2, 
 const MAX_POINTS = 8;
 const RAMP_SIZE = 1024;
 const TURN = Math.PI * 2;
+const INK_DRIFT_RATE = 9.5;
 
 const HARMONIES = [
   { name: 'Monochrome', weight: 40, rarityPoints: 0, hues: [0] },
@@ -173,9 +174,9 @@ export function createInkUniforms(ink: Ink, useColorMap = true) {
   const map = useColorMap ? createColorMap(ink) : undefined;
   const inkTime = { value: 0 };
   const setTime = (time: number) => {
-    inkTime.value = time;
+    inkTime.value = time * INK_DRIFT_RATE;
     ink.points.forEach(({ x, y, drift, phase, speed }, i) => {
-      const t = time * speed;
+      const t = inkTime.value * speed;
       positions[i].set(
         x + drift * Math.sin(t + phase),
         y + drift * Math.sin(t * 0.73 + phase + 2),
@@ -248,13 +249,10 @@ export const INK_GLSL = `
     vec2 p = point * uVoronoi.frequency + uVoronoi.offset + vec2(0.018, -0.013) * uInkTime;
     vec2 warp = vec2(inkNoise(p), inkNoise(p + vec2(17.3, -9.1))) - 0.5;
     vec2 bent = point + warp * uVoronoi.warp;
-    float blurred = voronoiBand(bent);
-    #ifndef INK_BACKDROP
-      // Soften the large shapes before adding any fine texture.
-      vec2 tap = vec2(uVoronoi.band * 0.12, 0.0);
-      blurred = blurred * 0.40 + 0.15 * (voronoiBand(bent - tap.xy) + voronoiBand(bent + tap.xy)
-                                       + voronoiBand(bent - tap.yx) + voronoiBand(bent + tap.yx));
-    #endif
+    // Soften the large shapes before adding any fine texture.
+    vec2 tap = vec2(uVoronoi.band * 0.12, 0.0);
+    float blurred = voronoiBand(bent) * 0.40 + 0.15 * (voronoiBand(bent - tap.xy) + voronoiBand(bent + tap.xy)
+                                     + voronoiBand(bent - tap.yx) + voronoiBand(bent + tap.yx));
     return clamp((blurred - 0.035) / 0.93, 0.0, 1.0);
   }
 
