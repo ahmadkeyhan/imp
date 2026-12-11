@@ -305,10 +305,6 @@ const SOLID_FRAG = `
   #ifdef INK_FACE_PLACEMENT
     uniform vec3 uFaceInkPlacements[6];
 
-    vec2 placeFaceInk(vec2 uv, vec3 placement) {
-      float c = cos(placement.z), s = sin(placement.z);
-      return mat2(c, s, -s, c) * uv + placement.xy;
-    }
   #endif
   uniform float uPx;
   uniform vec3 uTop;
@@ -322,19 +318,6 @@ const SOLID_FRAG = `
   uniform float uHalf;
     uniform vec3 uView;
     uniform bool uAssembled;
-    uniform float uOrbitAmount;
-
-    // Intersect the reflected ray with a finite rectangular studio light.
-    vec3 panel(vec3 point, vec3 ray, vec3 direction, vec2 size, vec3 left, vec3 right) {
-      vec3 axis = normalize(direction);
-      float incidence = dot(ray, axis);
-      if (incidence <= 0.0) return vec3(0.0);
-      vec3 hit = point + ray * ((72.0 - dot(point, axis)) / incidence);
-      vec3 horizontal = normalize(cross(vec3(0.0, 1.0, 0.0), axis));
-      vec2 uv = vec2(dot(hit, horizontal), dot(hit, cross(axis, horizontal))) / size;
-      float coverage = 1.0 - smoothstep(0.24, 1.18, max(abs(uv.x), abs(uv.y)));
-      return coverage * mix(left, right, smoothstep(-0.82, 0.82, uv.x + uv.y * 0.35));
-    }
     varying vec3 vBeamSection;
 
     // Measure the outline of the joined face. At a reentrant corner both
@@ -365,6 +348,26 @@ const SOLID_FRAG = `
     return uv;
   }
 
+  #ifdef INK_FACE_PLACEMENT
+    vec2 placeFaceInk(vec2 uv, vec3 placement, vec3 faceNormal, vec3 acrossHatch) {
+      // Align the existing primary hatch phase with a face axis by rotating
+      // the whole chart. The connected face supplies one shared placement.
+      vec2 across = normalize(inkSurfaceUV(acrossHatch, faceNormal));
+      if (placement.z < 0.0) across = -across;
+      vec2 chart = vec2(dot(uv, across), dot(uv, vec2(-across.y, across.x)));
+      vec2 phase = normalize(vec2(1.0, uStroke.slant));
+      return mat2(phase, vec2(-phase.y, phase.x)) * chart + placement.xy;
+    }
+  #endif
+
+  vec3 faceInkColor(float tone, vec3 n) {
+    vec3 weights = n * n;
+    vec3 face = inkColor(tone, 1.0) * weights.x
+              + inkColor(tone, 2.0) * weights.y
+              + inkColor(tone, 3.0) * weights.z;
+    return mix(inkColor(tone, 0.0), face, uStudioLight);
+  }
+
   void main() {
     #include <clipping_planes_fragment>
     vec3 n = normalize(vNormal);
@@ -376,24 +379,27 @@ const SOLID_FRAG = `
         // Flat faces use one chart, including both halves of hidden cuts.
         // On a rounded bend the normal carries the UV smoothly between charts.
         vec3 weights = n * n;
-        inkUV = placeFaceInk(inkUV, uFaceInkPlacements[n.x < 0.0 ? 3 : 0]) * weights.x
-              + placeFaceInk(inkUV, uFaceInkPlacements[n.y < 0.0 ? 4 : 1]) * weights.y
-              + placeFaceInk(inkUV, uFaceInkPlacements[n.z < 0.0 ? 5 : 2]) * weights.z;
+        inkUV = placeFaceInk(inkUV, uFaceInkPlacements[n.x < 0.0 ? 3 : 0],
+          vec3(1, 0, 0), vec3(0, 0, 1)) * weights.x
+              + placeFaceInk(inkUV, uFaceInkPlacements[n.y < 0.0 ? 4 : 1],
+          vec3(0, 1, 0), vec3(1, 0, 0)) * weights.y
+              + placeFaceInk(inkUV, uFaceInkPlacements[n.z < 0.0 ? 5 : 2],
+          vec3(0, 0, 1), vec3(0, 1, 0)) * weights.z;
       }
     #endif
     const float beamInkScale = 1.00;
-    vec3 pigment = printInk(inkUV * beamInkScale);
+    float tone = printInk(inkUV * beamInkScale);
     #ifdef INK_ATLAS
       // Both sides sample both atlas charts at a flat split. Extrapolate the
       // neighboring chart into the blend so a matching print stays intact.
       vec3 blend = 1.0 - smoothstep(vec3(0.0), vec3(1.15), vInkAtlasEdgeDistance);
-      vec3 atlas = printInk(vInkAtlas.xy * beamInkScale);
+      float atlas = printInk(vInkAtlas.xy * beamInkScale);
       atlas += printInk(vInkAtlasNeighbor0 * beamInkScale) * blend.x;
       atlas += printInk(vInkAtlasNeighbor1 * beamInkScale) * blend.y;
       atlas += printInk(vInkAtlasNeighbor2 * beamInkScale) * blend.z;
-      pigment = mix(pigment, atlas / (1.0 + blend.x + blend.y + blend.z), vInkAtlas.z);
+      tone = mix(tone, atlas / (1.0 + blend.x + blend.y + blend.z), vInkAtlas.z);
     #endif
-    vec3 color = pigment * dot(abs(n), vec3(0.86, 1.0, 0.72)) / dot(abs(n), vec3(1.0));
+    vec3 color = faceInkColor(tone, n);
 
     vec3 offset = vWorld - uCenter;
     vec3 an = abs(n);
@@ -421,16 +427,6 @@ const SOLID_FRAG = `
       vec3 edgeInward = slope / max(length(slope), 0.000001);
       // Shear caps project to a line at rest but can still cover isolated samples.
       if (abs(dot(n, uView)) < 0.00001) discard;
-      vec3 ray = reflect(-uView, n);
-      // Both halves of an impossible join share an artboard position but differ
-      // in depth. Introduce that depth only as orbit reveals the actual geometry.
-      vec3 artboard = uRight * dot(rel, uRight) + uDown * dot(rel, uDown);
-      vec3 point = mix(artboard, rel, uOrbitAmount);
-      vec3 reflection = panel(point, ray, vec3(-0.65,-0.68,-0.42), vec2(38.0, 51.0),
-        uTop * 0.05, uTop * 0.14);
-      reflection += panel(point, ray, vec3(0.77,0.55,-0.21), vec2(22.0, 40.0),
-        pigment * 0.03, pigment * 0.10);
-      color = mix(color, min(color + reflection, vec3(1.0)), uStudioLight);
 
     // Trace the square beam profile rather than the triangle mesh or a rod's
     // endpoint. Sheared caps add no stroke, so a hidden cut stays hidden.
@@ -438,18 +434,18 @@ const SOLID_FRAG = `
       float silhouette = 1.0 - smoothstep(-0.12, 0.12, dot(-edgeInward, uView));
       // The stroke is a fraction of the beam half-width. Screen derivatives
       // only soften the boundary, so the line scales with the structure.
-      float strokeWidth = mix(0.068, 0.103, silhouette);
+      float strokeWidth = mix(0.082, 0.126, silhouette);
       float feather = max(length(edgeGradient) * 0.5, 0.0001);
       float stroke = 1.0 - smoothstep(strokeWidth - feather, strokeWidth + feather, edge);
       if (stroke > 0.0) {
         // Creases adapt to the face ink. The silhouette keeps one ramp color.
-        vec3 paper = inkColor(0.0);
-        vec3 denseInk = inkColor(1.0);
+        vec3 paper = faceInkColor(0.0, n);
+        vec3 denseInk = faceInkColor(1.0, n);
         const vec3 luma = vec3(0.2126, 0.7152, 0.0722);
         float paperContrast = abs(dot(paper - color, luma));
         float inkContrast = abs(dot(denseInk - color, luma));
         float creaseTone = paperContrast >= inkContrast ? 0.18 : 0.86;
-        vec3 strokeColor = mix(inkColor(creaseTone), inkColor(0.5), silhouette);
+        vec3 strokeColor = mix(faceInkColor(creaseTone, n), inkColor(0.5, 0.0), silhouette);
         color = mix(color, strokeColor, stroke * mix(0.76, 1.0, silhouette));
       }
     }
@@ -637,7 +633,6 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
     uSnap: { value: 0 },
     uRestView: { value: VIEW.clone().multiplyScalar(viewSign) },
     uView: { value: VIEW.clone().multiplyScalar(viewSign) },
-    uOrbitAmount: { value: 0 },
   };
 
   for (let index = 0; index < tiles.length; index++) {
@@ -886,7 +881,6 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
 
     const t = Math.min(1, angle / 0.22);
     const amount = t * t * (3 - 2 * t);
-    shared.uOrbitAmount.value = amount;
     const open = angle > REST_ANGLE;
     parts.forEach((part, i) => {
       // Sliding along VIEW is invisible from the resting camera, so the whole

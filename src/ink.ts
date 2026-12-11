@@ -4,6 +4,7 @@ import { Color, DataTexture, LinearFilter, RGBAFormat, SRGBColorSpace, Vector2, 
 // https://tympanus.net/codrops/2026/12/03/procedural-organic-texture/
 const MAX_POINTS = 8;
 const RAMP_SIZE = 1024;
+const FACE_LIGHTNESS = [0, -0.12, 0.13, -0.24];
 const TURN = Math.PI * 2;
 const INK_DRIFT_RATE = 9.5;
 
@@ -150,8 +151,9 @@ export function createInk(pointSeed: number, strokeSeed: number, voronoiSeed: nu
 }
 
 function createColorMap(ink: Ink) {
-  const ramp = new Uint8Array(RAMP_SIZE * 4);
+  const ramp = new Uint8Array(RAMP_SIZE * FACE_LIGHTNESS.length * 4);
   const color = new Color();
+  const hsl = { h: 0, s: 0, l: 0 };
   let stop = 0;
   for (let i = 0; i < RAMP_SIZE; i++) {
     const t = i / (RAMP_SIZE - 1);
@@ -159,11 +161,16 @@ function createColorMap(ink: Ink) {
     const from = ink.stops[stop];
     const to = ink.stops[stop + 1];
     color.copy(from.rgb).lerp(to.rgb, (t - from.at) / (to.at - from.at));
-    color.convertLinearToSRGB();
-    ramp.set([Math.round(color.r * 255), Math.round(color.g * 255), Math.round(color.b * 255), 255], i * 4);
+    color.getHSL(hsl, SRGBColorSpace);
+    FACE_LIGHTNESS.forEach((shift, face) => {
+      const lightness = hsl.l + shift * (shift < 0 ? hsl.l * 2 : 1 - hsl.l);
+      color.setHSL(hsl.h, hsl.s, lightness);
+      ramp.set([Math.round(color.r * 255), Math.round(color.g * 255), Math.round(color.b * 255), 255],
+        (face * RAMP_SIZE + i) * 4);
+    });
   }
   // The existing custom materials write sRGB directly, so the lookup stores sRGB bytes.
-  const map = new DataTexture(ramp, RAMP_SIZE, 1, RGBAFormat);
+  const map = new DataTexture(ramp, RAMP_SIZE, FACE_LIGHTNESS.length, RGBAFormat);
   map.minFilter = LinearFilter;
   map.magFilter = LinearFilter;
   map.needsUpdate = true;
@@ -270,16 +277,16 @@ export const INK_GLSL = `
     return waves.x * mix(1.0, waves.y, uStroke.crossStrength);
   }
 
-  vec3 inkColor(float tone) {
+  vec3 inkColor(float tone, float row) {
     #ifdef STROKE_PREVIEW
-      return vec3(mix(0.94, 0.12, tone));
+      return vec3(mix(0.94, 0.12, tone)) * (row == 1.0 ? 0.85 : row == 3.0 ? 0.69 : 1.0);
     #else
       float x = (0.5 + tone * ${RAMP_SIZE - 1}.0) / ${RAMP_SIZE}.0;
-      return texture2D(uInkMap, vec2(x, 0.5)).rgb;
+      return texture2D(uInkMap, vec2(x, (row + 0.5) / ${FACE_LIGHTNESS.length}.0)).rgb;
     #endif
   }
 
-  vec3 printInk(vec2 point) {
+  float printInk(vec2 point) {
     float field = inkField(point);
     vec2 art = point * (uInkArtWidth * 1.35);
     float sampleWidth = max(fwidth(art.x), fwidth(art.y));
@@ -306,6 +313,6 @@ export const INK_GLSL = `
     float stipple = smoothstep(0.13, 0.94, lifted * mix(0.29, 1.69, grain));
     float grainCoverage = mix(field, stipple, 0.62 + 0.36 * grainMask);
     float grainWeight = clamp(0.14 + 0.58 * grainMask + 0.22 * field + (grain - 0.5) * 0.24, 0.0, 1.0);
-    return inkColor(mix(hatchCoverage, grainCoverage, grainWeight));
+    return mix(hatchCoverage, grainCoverage, grainWeight);
   }
 `;
