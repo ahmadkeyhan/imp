@@ -35,6 +35,7 @@ const METRICS: Array<keyof SheetMetrics> = [
   'Corners',
   'Void',
   'Weaves',
+  'Pieces',
   'Paradoxes',
   'Loops',
   'Cells',

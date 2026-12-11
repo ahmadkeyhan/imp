@@ -143,8 +143,10 @@ export type Tile = {
   r: number;
   /** Combined side mask, six digits. */
   name: string;
-  /** Disjoint rod groups in this cell, ordered back to front. */
+  /** Rod groups in this cell, ordered back to front. */
   layers: string[];
+  /** Piece ownership for layouts where separate pieces share a projected rod. */
+  layerPieces?: number[];
   x: number;
   y: number;
 };
@@ -161,7 +163,7 @@ function maskName(mask: number): string {
 }
 
 // Evaluate crossings in their actual beam network. Layers are ordered back to front.
-function chooseLayers(at: number, cells: Cell[], masks: number[], layers: number[][]): number[] {
+function chooseLayers(at: number, cells: Cell[], masks: number[], layers: number[][], allowSeparate = true): number[] {
   const mask = masks[at];
   const sides = cells[at].neighbors.map((_, side) => side).filter(side => bit(mask, side));
   if (sides.length < 4) return [mask];
@@ -208,8 +210,6 @@ function chooseLayers(at: number, cells: Cell[], masks: number[], layers: number
     const back = mask ^ front;
     const sizes = [countBits(front), countBits(back)];
     if (sizes.some(size => size < 2 || size > 3)) continue;
-    // Splitting a bridge would turn a single sculpture into disconnected ornaments.
-    if (!sides.some((side, i) => bit(front, side) && [...returns[i]].some(end => bit(back, end)))) continue;
     let switches = 0;
     let continuity = 0;
     let weave = 0;
@@ -223,7 +223,15 @@ function chooseLayers(at: number, cells: Cell[], masks: number[], layers: number
         weave += neighborFront !== forward ? 0.65 : -0.65;
       }
     }
-    const score = switches + continuity + weave;
+    // Four layer changes around the cell mean the arms interleave in the
+    // resting projection. A split with adjacent arms needs a physical return.
+    const interleaves = switches >= 4;
+    const reconnects = sides.some((side, i) =>
+      bit(front, side) && [...returns[i]].some(end => bit(back, end)),
+    );
+    if (!reconnects && (!allowSeparate || !interleaves)) continue;
+    const crossingBonus = interleaves ? (reconnects ? 1 : 8) : 0;
+    const score = switches + continuity + weave + crossingBonus;
     if (score > best) {
       best = score;
       result = [back, front];
@@ -542,8 +550,16 @@ export function generateHive(rnd: () => number): Hive {
       ...slot(cell.q, cell.r),
     }];
   });
-  // Each rod opens an edge from both ends. Measure against the full board.
-  const rods = assigned.reduce((total, mask) => total + countBits(mask), 0) / 2;
+  if (!interweavePieces(tiles)) {
+    // Keep the layout and rebuild its junctions with physical connectivity.
+    assigned.forEach((mask, i) => { layers[i] = [mask]; });
+    for (const index of order) layers[index] = chooseLayers(index, cells, assigned, layers, false);
+    const byCell = new Map(cells.map((cell, index) => [`${cell.q},${cell.r}`, layers[index]]));
+    for (const tile of tiles) tile.layers = byCell.get(`${tile.q},${tile.r}`)!.map(maskName);
+  }
+  extendCrossingPieces(tiles);
+  // Count projected rods against the full board.
+  const rods = tiles.reduce((total, tile) => total + countBits(Number.parseInt(tile.name, 2)), 0) / 2;
   const fill = rods / (3 * RINGS * (3 * RINGS + 1));
   const density = fill < 16 / 42 ? 'Sparse' : fill < 2 / 3 ? 'Medium' : 'Dense';
   return { footprint: footprint.name, density, tiles };
@@ -617,6 +633,142 @@ function buildOrder(tiles: Tile[], mask: number[], neighbor: (i: number, side: n
 // - Chain: three or more loops, none sharing a beam.
 // - Theta: two loops sharing a beam.
 // - Lattice: three or more loops, some sharing beams.
+export function beamPieces(tiles: Tile[]): Map<Tile, Map<string, number>> {
+  if (tiles.some(tile => tile.layerPieces)) {
+    return new Map(tiles.filter(tile => tile.layerPieces).map(tile => [
+      tile, new Map(tile.layers.map((mask, layer) => [mask, tile.layerPieces![layer]])),
+    ]));
+  }
+  const cells = new Map(tiles.map(tile => [`${tile.q},${tile.r}`, tile]));
+  const layers = new Map<Tile, Map<string, number>>();
+  let pieces = 0;
+  for (const tile of tiles) {
+    for (const mask of tile.layers) {
+      if (!mask.includes('1') || layers.get(tile)?.has(mask)) continue;
+      const piece = pieces++;
+      const queue = [{ tile, mask }];
+      for (const { tile: cell, mask: arms } of queue) {
+        let seen = layers.get(cell);
+        if (!seen) layers.set(cell, seen = new Map());
+        if (seen.has(arms)) continue;
+        seen.set(arms, piece);
+        for (const [side, [dq, dr]] of NEIGHBORS.entries()) {
+          if (arms[side] !== '1') continue;
+          const next = cells.get(`${cell.q + dq},${cell.r + dr}`);
+          const other = next?.layers.find(layer => layer[(side + 3) % 6] === '1');
+          if (next && other && !layers.get(next)?.has(other)) queue.push({ tile: next, mask: other });
+        }
+      }
+    }
+  }
+  return layers;
+}
+
+function extendCrossingPieces(tiles: Tile[]) {
+  const pieces = beamPieces(tiles);
+  if (new Set([...pieces.values()].flatMap(layers => [...layers.values()])).size < 2) return;
+
+  const cells = new Map(tiles.map(tile => [`${tile.q},${tile.r}`, tile]));
+  const candidates: Array<{ from: Tile; to: Tile; side: number; a: number; b: number; shared: boolean; stacked: boolean }> = [];
+  for (const [from, layers] of pieces) {
+    NEIGHBORS.slice(0, 3).forEach(([dq, dr], side) => {
+      const to = cells.get(`${from.q + dq},${from.r + dr}`);
+      if (!to) return;
+      const otherLayers = pieces.get(to);
+      if (!otherLayers) return;
+      const opposite = side + 3;
+      for (const [mask, piece] of layers) {
+        if (mask[side] === '1') continue;
+        const a = from.layers.indexOf(mask);
+        const b = to.layers.findIndex(other => otherLayers.get(other) === piece
+          && other[opposite] === '0');
+        if (b < 0) continue;
+        const shared = from.name[side] === '1';
+        const stacked = !shared && a === 0 && b === 0 && from.layers.length === 2 && to.layers.length === 2
+          && layers.get(from.layers[1]) === otherLayers.get(to.layers[1]);
+        if (shared) {
+          const ownerA = from.layers.findIndex(other => other[side] === '1');
+          const ownerB = to.layers.findIndex(other => other[opposite] === '1');
+          // An overlapping rod must keep the same depth order at both ends.
+          if ((a > ownerA) !== (b > ownerB)) continue;
+        }
+        candidates.push({ from, to, side, a, b, shared, stacked });
+      }
+    });
+  }
+  if (!candidates.length) return;
+  for (const [tile, layers] of pieces) tile.layerPieces = tile.layers.map(mask => layers.get(mask)!);
+
+  const open = (tile: Tile, layer: number, side: number) => {
+    const flag = 1 << (5 - side);
+    tile.layers[layer] = maskName(Number.parseInt(tile.layers[layer], 2) | flag);
+    tile.name = maskName(Number.parseInt(tile.name, 2) | flag);
+  };
+  let hash = hashHiveLayout(tiles);
+  for (let added = 0; added < 2 && candidates.length; added++) {
+    hash = (Math.imul(hash, 1664525) + 1013904223) >>> 0;
+    const overlapping = candidates.filter(candidate => candidate.shared || candidate.stacked);
+    const options = overlapping.length ? overlapping : candidates;
+    const { from, to, side, a, b, stacked } = options[hash % options.length];
+    open(from, a, side);
+    open(to, b, side + 3);
+    if (stacked) {
+      open(from, 1, side);
+      open(to, 1, side + 3);
+    }
+    for (let i = candidates.length - 1; i >= 0; i--) {
+      const candidate = candidates[i];
+      if (candidate.from === from || candidate.from === to || candidate.to === from || candidate.to === to) {
+        candidates.splice(i, 1);
+      }
+    }
+  }
+}
+
+export function countPieces(tiles: Tile[]): number {
+  return new Set([...beamPieces(tiles).values()].flatMap(layers => [...layers.values()])).size;
+}
+
+function interweavePieces(tiles: Tile[]): boolean {
+  const pieces = beamPieces(tiles);
+  const sizes: number[] = [];
+  const crossings: Tile[][][] = [];
+  for (const [tile, layers] of pieces) {
+    for (const [mask, piece] of layers) {
+      sizes[piece] = (sizes[piece] ?? 0) + countBits(Number.parseInt(mask, 2));
+    }
+    if (tile.layers.length !== 2) continue;
+    const [back, front] = tile.layers;
+    const a = layers.get(back)!;
+    const b = layers.get(front)!;
+    if (a === b) continue;
+    const arms = [...back].flatMap((bit, side) => bit === '1' ? [a] : front[side] === '1' ? [b] : []);
+    if (arms.filter((piece, i) => piece !== arms[(i + 1) % arms.length]).length < 4) continue;
+    const byFront = crossings[a] ??= [];
+    (byFront[b] ??= []).push(tile);
+  }
+  if (sizes.length < 2) return true;
+  if (Math.min(...sizes) < Math.max(...sizes) * 0.30) return false;
+  const linked = new Set([0]);
+  const flips = new Set<Tile>();
+  for (const piece of linked) {
+    for (let other = 0; other < sizes.length; other++) {
+      if (linked.has(other)) continue;
+      const behind = crossings[piece]?.[other] ?? [];
+      const ahead = crossings[other]?.[piece] ?? [];
+      if (behind.length + ahead.length < 2) continue;
+      if (!behind.length || !ahead.length) {
+        const sameOrder = behind.length ? behind : ahead;
+        flips.add(sameOrder[sameOrder.length - 1]);
+      }
+      linked.add(other);
+    }
+  }
+  if (linked.size !== sizes.length) return false;
+  for (const tile of flips) tile.layers.reverse();
+  return true;
+}
+
 export function measureHive(tiles: Tile[]): Measure {
   const index = new Map(tiles.map((tile, i) => [`${tile.q},${tile.r}`, i]));
   const mask = tiles.map((tile) => Number.parseInt(tile.name, 2));

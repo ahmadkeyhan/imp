@@ -13,9 +13,9 @@ import {
   Vector2,
   Vector3,
 } from 'three';
-import { ART_H, ART_W, TILE_H, TILE_W, hashHiveLayout, measureHive } from './hive.ts';
+import { ART_H, ART_W, TILE_H, TILE_W, beamPieces, hashHiveLayout, measureHive } from './hive.ts';
 import type { Tile } from './hive.ts';
-import { INK_GLSL, createInkUniforms, faceInkPlacements } from './ink.ts';
+import { INK_GLSL, createInkUniforms, faceInkPlacements, inkForPiece } from './ink.ts';
 import type { Ink } from './ink.ts';
 import type { VoidCount } from './style.ts';
 import previewUnwrap from './previewUnwrap.json';
@@ -609,14 +609,14 @@ export type SolidHive = {
 
 type Rod = { meshes: Mesh[]; segments?: RodSegment[]; axis: 0 | 1 | 2; sign: number; side: number };
 
-type BeamLayer = { index: number; mask: string };
+type BeamLayer = { index: number; mask: string; piece: number };
 
 function connectedFacePlacements(layers: BeamLayer[], neighbor: (tile: number, side: number) => number, ink: Ink) {
   const faceCount = 6;
   const links = new Map<string, number>();
-  layers.forEach(({ index, mask }, layer) => {
+  layers.forEach(({ index, mask, piece }, layer) => {
     for (let side = 0; side < faceCount; side++) {
-      if (mask[side] === '1') links.set(`${index}:${side}`, layer);
+      if (mask[side] === '1') links.set(`${index}:${side}:${piece}`, layer);
     }
   });
 
@@ -629,11 +629,11 @@ function connectedFacePlacements(layers: BeamLayer[], neighbor: (tile: number, s
     return index;
   };
 
-  layers.forEach(({ index, mask }, layer) => {
+  layers.forEach(({ index, mask, piece }, layer) => {
     for (let side = 0; side < faceCount; side++) {
       if (mask[side] !== '1') continue;
       const opposite = (side + 3) % faceCount;
-      const next = links.get(`${neighbor(index, side)}:${opposite}`);
+      const next = links.get(`${neighbor(index, side)}:${opposite}:${piece}`);
       if (next === undefined || next <= layer) continue;
 
       // Only the four long faces continue across the cut. The opposite
@@ -665,7 +665,8 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
   const duskColor = new Color(strokePreview ? '#080808' : '#08070d');
   const background = groundColor.clone();
   scene.background = background;
-  const print = createInkUniforms(ink, !strokePreview);
+  const pieceIds = beamPieces(tiles);
+  const prints = new Map<number, { ink: Ink; print: ReturnType<typeof createInkUniforms> }>();
   const studioLight = { value: 1 };
   const origin = screenToWorld(ART_W / 2, ART_H / 2);
   const corners = hexCorners();
@@ -708,11 +709,15 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
   const cutRods = new Map<string, BufferGeometry>();
   const voidSides = tiles.map(() => new Set<number>());
   if (voidCount > 0 && !connectedUnwrap) {
-    let candidates = tiles.flatMap(({ name }, index) =>
+    const pieceCrossings = tiles.map(tile => new Set(pieceIds.get(tile)?.values()).size > 1);
+    let candidates = tiles.flatMap(({ name, layers }, index) =>
       [...name].flatMap((digit, side) => {
         const neighbor = walk.neighbor(index, side);
         const opposite = (side + 3) % 6;
         if (digit !== '1' || neighbor < 0 || tiles[neighbor].name[opposite] !== '1') return [];
+        // Void alignment puts its rod in front of the other layer at both ends.
+        if (pieceCrossings[index] || pieceCrossings[neighbor]) return [];
+        if (layers.filter(layer => layer[side] === '1').length > 1) return [];
         return [{ index, side, neighbor, opposite }];
       }),
     );
@@ -741,6 +746,13 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
     const cy = tile.y + TILE_H / 2;
     const patterns = voidSides[index];
     for (const [layer, mask] of tile.layers.entries()) {
+      const piece = pieceIds.get(tile)?.get(mask) ?? 0;
+      let finish = prints.get(piece);
+      if (!finish) {
+        const pieceInk = inkForPiece(ink, piece);
+        finish = { ink: pieceInk, print: createInkUniforms(pieceInk, !strokePreview) };
+        prints.set(piece, finish);
+      }
       const open = [...mask].map((digit) => digit === '1');
       const roundedArms = round && elbowArms(open);
       const behind = tile.layers[layer - 1];
@@ -758,7 +770,7 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
           uDown: { value: DOWN },
           uPx: { value: PX },
           uInkArtWidth: { value: ART_W },
-          ...print.uniforms,
+          ...finish.print.uniforms,
           uHalf: { value: BEAM / 2 },
           uGapNeg: { value: [0, 1, 2].map(side => Number(patterns.has(side) && open[side])) },
           uGapPos: { value: [3, 4, 5].map(side => Number(patterns.has(side) && open[side])) },
@@ -767,7 +779,7 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
           uHasWeaveBehind: { value: behind !== undefined },
           uWeaveBackMin: { value: weaveBounds.map(bounds => bounds.min) },
           uWeaveBackMax: { value: weaveBounds.map(bounds => bounds.max) },
-          uTop: { value: srgb(strokePreview ? '#f5f5f5' : ink.highlight) },
+          uTop: { value: srgb(strokePreview ? '#f5f5f5' : finish.ink.highlight) },
           uStudioLight: studioLight,
           uCenter: { value: new Vector3() },
           ...shared,
@@ -801,7 +813,7 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
       const separation = (layer - (tile.layers.length - 1) / 2) * BEAM * 2 * viewSign;
       group.position.copy(screenToWorld(cx, cy)).addScaledVector(VIEW, separation);
       material.uniforms.uCenter.value = group.position;
-      const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index, mask };
+      const part: (typeof parts)[number] = { group, lift: new Vector3(), rods: [], elbow: null, hub: null, index, mask, piece };
       if (roundedArms) {
         const key = `${mask}:${roundedArms.map((side) => patterns.has(side)).join(',')}`;
         let elbow = elbows.get(key);
@@ -1078,7 +1090,7 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
         mesh.quaternion.setFromAxisAngle(axis, turn === 1 ? 0 : eased * Math.PI / 2);
       }
     }
-    print.setTime(live.time);
+    for (const { print } of prints.values()) print.setTime(live.time);
     shared.uSnap.value = live.snap;
     background.lerpColors(groundColor, duskColor, live.night);
   };
@@ -1097,7 +1109,7 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
     groups,
     bases,
     dispose: () => {
-      print.map?.dispose();
+      for (const { print } of prints.values()) print.map?.dispose();
       jointGeo.dispose();
       rodGeo.dispose();
       for (const elbow of elbows.values()) elbow.dispose();

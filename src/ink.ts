@@ -182,6 +182,16 @@ function createColorMap(ink: Ink) {
   return map;
 }
 
+export function inkForPiece(ink: Ink, piece: number): Ink {
+  if (piece === 0) return ink;
+  const hsl = { h: 0, s: 0, l: 0 };
+  const stops = ink.stops.map(({ at, rgb }) => {
+    rgb.getHSL(hsl, SRGBColorSpace);
+    return { at, rgb: pigment(hsl.h + piece * 0.381966, hsl.s, hsl.l) };
+  });
+  return { ...ink, stops, highlight: hex(stops[0].rgb), shade: hex(stops[stops.length - 1].rgb) };
+}
+
 export function createInkUniforms(ink: Ink, useColorMap = true) {
   const positions = Array.from({ length: MAX_POINTS }, () => new Vector2());
   const map = useColorMap ? createColorMap(ink) : undefined;

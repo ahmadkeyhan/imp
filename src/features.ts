@@ -1,4 +1,4 @@
-import { measureHive } from './hive.ts';
+import { countPieces, measureHive } from './hive.ts';
 import type { Hive } from './hive.ts';
 import type { Style } from './style.ts';
 
@@ -14,6 +14,7 @@ type Traits = {
   Corners: string;
   Void: Style['void'];
   Weaves: number;
+  Pieces: number;
 };
 
 const symmetryPoints: Record<string, number> = { None: 0, Mirror: 3, Threefold: 5, Sixfold: 6 };
@@ -23,7 +24,8 @@ function rarityScore(traits: Traits, inkPoints: number): number {
     + (traits.Footprint === 'Triangle' ? 2 : Number(traits.Footprint === 'Twin'))
     + (traits.Corners === 'Round' ? 1 : 0)
     + (traits.Density === 'Dense' ? 1 : 0)
-    + Math.min(traits.Weaves, 4);
+    + Math.min(traits.Weaves, 4)
+    + (traits.Pieces > 1 ? 5 : 0);
 }
 
 export type Features = Traits & { Rarity: 'Common' | 'Uncommon' | 'Rare' | 'Legendary' };
@@ -41,6 +43,7 @@ export function hiveFeatures(hive: Hive, style: Style, measure = measureHive(hiv
     Corners: style.corners,
     Void: style.void,
     Weaves: hive.tiles.filter(tile => tile.layers.length > 1).length,
+    Pieces: countPieces(hive.tiles),
   };
   const score = rarityScore(traits, style.ink.rarityPoints);
   const legendary = score >= 11;

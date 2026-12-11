@@ -48,6 +48,8 @@ Artboard is 640 by `800 * sin(60°)`. The hive sits inside the window with 6% pa
 
 The Void roll selects zero, one, or up to two connections at 88%, 10%, and 2%. Each selected connection becomes six spaced plates. They sit square in still captures and turn in a staggered sequence after the live build. One Void adds two rarity points and two Voids add three.
 
+Pieces counts connected components of the beam network after weave layers split. Separate pieces must link into one composition through crossings with interleaved arms in the resting view. Each qualifying pair must cross in both depth orders, with each piece in front at least once. When two pieces cross repeatedly in the same depth order, the generator reverses one crossing to interweave them. The smallest piece needs at least 30% as many rods as the largest. Each piece gets a distinct hue rotation of the seeded ink palette. Tokens with multiple pieces earn five rarity points.
+
 `top` is less than `bottom` on the camera, so camera-up points down the artboard. That flip reverses winding. The beam material uses `side: BackSide` so a normal outward mesh still shows. Do not "fix" the winding without flipping the camera back.
 
 Each occupied cell is a group at the cell center. The beam cross-section is square (`BEAM`). Each finished rod has a capped angled cut at the midpoint between adjacent cells. The cut plane contains the resting camera direction so opposing edges align on screen. During the reveal, growing straight arms are clipped at their own hex edge.
