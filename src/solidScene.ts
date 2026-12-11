@@ -479,7 +479,7 @@ const SOLID_FRAG = `
       }
       // The stroke is a fraction of the beam half-width. Screen derivatives
       // only soften the boundary, so the line scales with the structure.
-      const float strokeWidth = 0.126;
+      const float strokeWidth = 0.096;
       float feather = max(length(edgeGradient) * 0.5, 0.0001);
       float stroke = 1.0 - smoothstep(strokeWidth - feather, strokeWidth + feather, edge);
       if (stroke > 0.0) {

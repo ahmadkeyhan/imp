@@ -4,9 +4,10 @@ import { Color, DataTexture, LinearFilter, RGBAFormat, SRGBColorSpace, Vector2, 
 // https://tympanus.net/codrops/2026/12/03/procedural-organic-texture/
 const MAX_POINTS = 8;
 const RAMP_SIZE = 1024;
-const FACE_LIGHTNESS = [0, -0.12, 0.13, -0.24];
+const FACE_LIGHTNESS = [0, -0.08, 0.10, -0.16];
+const DARK_FACE_LIGHTNESS = [0, -0.12, 0.13, -0.24];
 const TURN = Math.PI * 2;
-const INK_DRIFT_RATE = 9.5;
+const INK_DRIFT_RATE = 4.5;
 
 const HARMONIES = [
   { name: 'Monochrome', weight: 42, rarityPoints: 0, hues: [0] },
@@ -106,8 +107,8 @@ export function createInk(pointSeed: number, strokeSeed: number, voronoiSeed: nu
   const hue = ramp();
   const accentHue = hue + (harmony.hues[1] ?? 0.035) + between(ramp, -0.022, 0.022);
   const inkHue = hue + (harmony.hues[2] ?? accentHue - hue + 0.05);
-  const paper = pigment(hue, between(ramp, 0.82, 1), between(ramp, 0.51, 0.68));
-  const accent = pigment(accentHue, between(ramp, 0.78, 1), between(ramp, 0.40, 0.55));
+  const paper = pigment(hue, between(ramp, 0.46, 0.64), between(ramp, 0.73, 0.81));
+  const accent = pigment(accentHue, between(ramp, 0.35, 0.52), between(ramp, 0.61, 0.70));
   const dark = pigment(inkHue, between(ramp, 0.32, 0.72), between(ramp, 0.045, 0.095));
   // Hold paper and ink at the ends. The accent occupies the narrow fringe between them.
   const stops: Stop[] = [
@@ -154,6 +155,8 @@ function createColorMap(ink: Ink) {
   const ramp = new Uint8Array(RAMP_SIZE * FACE_LIGHTNESS.length * 4);
   const color = new Color();
   const hsl = { h: 0, s: 0, l: 0 };
+  const accentAt = ink.stops[2].at;
+  const darkAt = ink.stops[3].at;
   let stop = 0;
   for (let i = 0; i < RAMP_SIZE; i++) {
     const t = i / (RAMP_SIZE - 1);
@@ -162,7 +165,9 @@ function createColorMap(ink: Ink) {
     const to = ink.stops[stop + 1];
     color.copy(from.rgb).lerp(to.rgb, (t - from.at) / (to.at - from.at));
     color.getHSL(hsl, SRGBColorSpace);
-    FACE_LIGHTNESS.forEach((shift, face) => {
+    const darkMix = Math.min(1, Math.max(0, (t - accentAt) / (darkAt - accentAt)));
+    FACE_LIGHTNESS.forEach((lightShift, face) => {
+      const shift = lightShift + (DARK_FACE_LIGHTNESS[face] - lightShift) * darkMix;
       const lightness = hsl.l + shift * (shift < 0 ? hsl.l * 2 : 1 - hsl.l);
       color.setHSL(hsl.h, hsl.s, lightness);
       ramp.set([Math.round(color.r * 255), Math.round(color.g * 255), Math.round(color.b * 255), 255],
