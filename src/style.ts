@@ -20,6 +20,6 @@ export function pickStyle(rnd: () => number): Style {
   const strokeSeed = rnd();
   const viewFromBelow = rnd() < 0.5;
   const ink = createInk(pointSeed, strokeSeed, rnd(), rnd());
-  const voidCount = voidRoll < 0.20 ? 1 : voidRoll < 0.26 ? 2 : 0;
+  const voidCount = voidRoll < 0.10 ? 1 : voidRoll < 0.12 ? 2 : 0;
   return { ink, corners, viewFromBelow, void: voidCount };
 }

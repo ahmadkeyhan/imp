@@ -16,17 +16,13 @@ type Traits = {
   Weaves: number;
 };
 
-const symmetryPoints: Record<string, number> = { None: 0, Mirror: 2, Threefold: 3, Sixfold: 4 };
+const symmetryPoints: Record<string, number> = { None: 0, Mirror: 3, Threefold: 5, Sixfold: 6 };
 
 function rarityScore(traits: Traits, inkPoints: number): number {
-  return symmetryPoints[traits.Symmetry] + inkPoints + Number(traits.Void > 0)
+  return symmetryPoints[traits.Symmetry] + inkPoints + [0, 2, 3][traits.Void]
     + (traits.Footprint === 'Triangle' ? 2 : Number(traits.Footprint === 'Twin'))
-    + (traits.Sites === 8 ? 2 : 0)
-    + (traits.Pattern === 'Pools' ? 1 : 0)
-    + (traits.Hatching === 'Coarse' ? 1 : 0)
-    + (traits['Stroke breakup'] === 'Heavy' ? 1 : 0)
     + (traits.Corners === 'Round' ? 1 : 0)
-    + (traits.Density === 'Dense' ? 2 : 0)
+    + (traits.Density === 'Dense' ? 1 : 0)
     + Math.min(traits.Weaves, 4);
 }
 
@@ -47,7 +43,7 @@ export function hiveFeatures(hive: Hive, style: Style, measure = measureHive(hiv
     Weaves: hive.tiles.filter(tile => tile.layers.length > 1).length,
   };
   const score = rarityScore(traits, style.ink.rarityPoints);
-  const legendary = score >= 13 && traits.Weaves >= 2;
+  const legendary = score >= 11;
   const Rarity = legendary ? 'Legendary' : score >= 9 ? 'Rare' : score >= 5 ? 'Uncommon' : 'Common';
   return { ...traits, Rarity };
 }

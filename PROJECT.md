@@ -46,7 +46,7 @@ Orthographic camera in `src/solidView.ts`. View `(1, -1, 1)`. Screen right `(1, 
 
 Artboard is 640 by `800 * sin(60°)`. The hive sits inside the window with 6% padding (`frameScale`). The scene uses a solid dark background tinted by the ink seed.
 
-The Void roll selects zero, one, or up to two connections at 74%, 20%, and 6%. Each selected connection becomes six spaced plates. They sit square in still captures and turn in a staggered sequence after the live build. A positive Void roll adds one rarity point.
+The Void roll selects zero, one, or up to two connections at 88%, 10%, and 2%. Each selected connection becomes six spaced plates. They sit square in still captures and turn in a staggered sequence after the live build. One Void adds two rarity points and two Voids add three.
 
 `top` is less than `bottom` on the camera, so camera-up points down the artboard. That flip reverses winding. The beam material uses `side: BackSide` so a normal outward mesh still shows. Do not "fix" the winding without flipping the camera back.
 
@@ -83,7 +83,7 @@ The live view draws the piece in. Stills show the complete piece.
 
 `src/seed.ts` copies that file's seed parsing and sfc32. The contact sheet needs many generators on one page. The bootloader only makes one. Keep the two in sync. A short `?s=` is stripped to hex, sliced to 64 chars, and padded with `0`.
 
-The bootloader publishes Footprint, Symmetry, Density, Ink, Sites, Pattern, Hatching, Stroke breakup, Corners, Weaves, and Rarity. Site counts from four through eight have weights of 15%, 30%, 32%, 18%, and 5%. Eight sites add two points. Pools (25%), Coarse hatching (20%), and Heavy stroke breakup (20%) each add one point. Weaves counts cells rendered as separate rod layers. Each weave adds one point up to four. Twin adds one point and Triangle adds two. Complementary adds one point and Triadic adds three. Round corners occur on 22% of rolls and add one point. Dense adds two. Mirror, Threefold, and Sixfold add two, three, and four points respectively. Uncommon starts at five points, Rare at nine, and Legendary requires at least thirteen points and two weaves. The contact sheet also shows Topology, Cells, Loops, and Paradoxes as filterable diagnostics.
+The bootloader publishes Footprint, Symmetry, Density, Ink, Sites, Pattern, Hatching, Stroke breakup, Corners, Void, Weaves, and Rarity. Site counts from four through eight have weights of 15%, 30%, 32%, 18%, and 5%. Sites, Pattern, Hatching, and Stroke breakup each contribute zero rarity points. Weaves counts cells rendered as separate rod layers. Each weave adds one point up to four. Twin adds one point and Triangle adds two. Complementary adds one point and Triadic adds four. Round corners occur on 22% of rolls and add one point. Dense adds one. Mirror, Threefold, and Sixfold add three, five, and six points respectively. Uncommon starts at five points, Rare at nine, and Legendary starts at eleven points. The contact sheet also shows Topology, Cells, Loops, and Paradoxes as filterable diagnostics.
 
 The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch and can filter by trait. It opens the token page in capture mode for cards near the viewport, then copies its canvas after the bootloader signals capture. The queue keeps one capture frame active at a time.
 

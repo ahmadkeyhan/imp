@@ -13,7 +13,7 @@ const HARMONIES = [
   { name: 'Monochrome', weight: 42, rarityPoints: 0, hues: [0] },
   { name: 'Analogous', weight: 32, rarityPoints: 0, hues: [0, -0.09, 0.12] },
   { name: 'Complementary', weight: 18, rarityPoints: 1, hues: [0, 0.5] },
-  { name: 'Triadic', weight: 8, rarityPoints: 3, hues: [0, 1 / 3, 2 / 3] },
+  { name: 'Triadic', weight: 8, rarityPoints: 4, hues: [0, 1 / 3, 2 / 3] },
 ] as const;
 const HARMONY_WEIGHT = HARMONIES.reduce((sum, harmony) => sum + harmony.weight, 0);
 
