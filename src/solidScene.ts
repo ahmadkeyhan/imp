@@ -420,6 +420,26 @@ const SOLID_FRAG = `
       tone = mix(tone, atlas / (1.0 + blend.x + blend.y + blend.z), vInkAtlas.z);
     #endif
     vec3 color = faceInkColor(tone, n);
+    #if defined(INK_ROUNDED_ELBOW) && defined(INK_FACE_PLACEMENT)
+      if (vBeamSection.z < 1.5) {
+        // Sample the adjoining charts separately. Interpolating coordinates
+        // would sweep through unrelated ink between their seeded placements.
+        vec3 x = vec3(1, 0, 0);
+        vec3 y = vec3(0, 1, 0);
+        vec3 z = vec3(0, 0, 1);
+        float scale = uPx / uInkArtWidth * beamInkScale;
+        float tx = printInk(placeFaceInk(inkSurfaceUV(rel, x) * scale,
+          uFaceInkPlacements[n.x < 0.0 ? 3 : 0], x, z));
+        float ty = printInk(placeFaceInk(inkSurfaceUV(rel, y) * scale,
+          uFaceInkPlacements[n.y < 0.0 ? 4 : 1], y, x));
+        float tz = printInk(placeFaceInk(inkSurfaceUV(rel, z) * scale,
+          uFaceInkPlacements[n.z < 0.0 ? 5 : 2], z, y));
+        vec3 weights = n * n;
+        color = faceInkColor(tx, x) * weights.x
+              + faceInkColor(ty, y) * weights.y
+              + faceInkColor(tz, z) * weights.z;
+      }
+    #endif
 
     vec3 offset = vWorld - uCenter;
     vec3 an = abs(n);
@@ -711,7 +731,7 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
           uniforms: material.uniforms,
           vertexShader: SOLID_VERT,
           fragmentShader: SOLID_FRAG,
-          defines: beamDefines,
+          defines: roundedArms ? { ...beamDefines, INK_ROUNDED_ELBOW: 1 } : beamDefines,
           clipping: true,
           clippingPlanes: sides.map((side) => planes[EDGE_DIGIT.indexOf(side)]),
           side: BackSide,
