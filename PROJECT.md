@@ -27,9 +27,9 @@ Those six sides are three world axes. Sides 0 and 3 step x, 1 and 4 step y, 2 an
 
 Generation uses randomized backtracking in `generateHive` (`src/hive.ts`):
 
-- Footprint, weighted: Hive 35, Ring 30, Twin 20, Triangle 15. Core (inner 7 cells) is commented out. It collapsed to one triangle.
-- The search rolls a density bias (Sparse 46, Dense 26, Medium 16, Loop 12). Sparse bias is skipped on a mirror and on a Ring. The published Density trait counts rods against the full board capacity. Radius 3 has 42 connections, with Medium starting at 16 rods and Dense at 28.
-- The generator requests Mirror on 12% of footprints, Threefold on 7% of eligible footprints (Hive, Ring, Triangle), and Sixfold on 3% of eligible footprints (Hive, Ring). An unsupported roll uses the ordinary search. Deliberate symmetry is enforced while placing rods. The published trait measures the finished layout.
+- Footprint, weighted: Hive 40, Ring 28, Twin 20, Triangle 12. Core (inner 7 cells) is commented out. It collapsed to one triangle.
+- The search rolls a density bias (Sparse 42, Dense 22, Medium 22, Loop 14). Sparse bias is skipped on a mirror and on a Ring. The published Density trait counts rods against the full board capacity. Radius 3 has 42 connections, with Medium starting at 16 rods and Dense at 28.
+- The generator requests Mirror on 15% of footprints, Threefold on 6% of eligible footprints (Hive, Ring, Triangle), and Sixfold on 2% of eligible footprints (Hive, Ring). An unsupported roll uses the ordinary search. Deliberate symmetry is enforced while placing rods. The published trait measures the finished layout.
 - One road network. Rods may end freely at a cell with one occupied side. Every token requires at least two bounded loops and 12 joint-to-joint rods. Occupied cells must touch every side of the footprint, so the same loop cannot slide to a second place.
 - A 4-, 5-, or 6-crossing cell may be drawn as stacked layers (`stackLayers`). The solid view ignores layers and uses `name`.
 
@@ -37,7 +37,7 @@ Generation uses randomized backtracking in `generateHive` (`src/hive.ts`):
 
 Style is rolled after the structure, from the same RNG (`pickStyle`):
 
-- Ink uses independent seeded streams for Voronoi points, warp and band width, hatch settings, and gradient-map stops. The harmony rolls Monochrome (40%), Analogous (30%), Complementary (20%), or Triadic (10%). Every harmony uses dark ground.
+- Ink uses independent seeded streams for Voronoi points, warp and band width, hatch settings, and gradient-map stops. The harmony rolls Monochrome (42%), Analogous (32%), Complementary (18%), or Triadic (8%). Every harmony uses dark ground.
 - Corners: Sharp 75, Round 25.
 
 ## How it is drawn
@@ -81,7 +81,7 @@ The live view draws the piece in. Stills show the complete piece.
 
 `src/seed.ts` copies that file's seed parsing and sfc32. The contact sheet needs many generators on one page. The bootloader only makes one. Keep the two in sync. A short `?s=` is stripped to hex, sliced to 64 chars, and padded with `0`.
 
-The bootloader publishes Footprint, Symmetry, Density, Ink, Corners, Weaves, and Rarity. Weaves counts cells rendered as separate rod layers. Each weave adds one point up to five, with one additional point at three or more weaves. Complementary adds two points and Triadic adds three. Round and Dense add two points each. Mirror and Threefold add two points each. Sixfold adds three. Uncommon starts at six points, Rare at ten, and Legendary requires at least twelve points and two weaves. The contact sheet also shows Topology, Cells, Loops, and Paradoxes as filterable diagnostics.
+The bootloader publishes Footprint, Symmetry, Density, Ink, Sites, Pattern, Hatching, Stroke breakup, Corners, Weaves, and Rarity. Site counts from four through eight have weights of 15%, 30%, 32%, 18%, and 5%. Eight sites add two points. Pools (25%), Coarse hatching (20%), and Heavy stroke breakup (20%) each add one point. Weaves counts cells rendered as separate rod layers. Each weave adds one point up to four. Twin adds one point and Triangle adds two. Complementary adds one point and Triadic adds three. Round corners occur on 22% of rolls and add one point. Dense adds two. Mirror, Threefold, and Sixfold add two, three, and four points respectively. Uncommon starts at five points, Rare at nine, and Legendary requires at least thirteen points and two weaves. The contact sheet also shows Topology, Cells, Loops, and Paradoxes as filterable diagnostics.
 
 The sheet (`sheet.html`, `src/sheet/Sheet.tsx`) generates a batch and can filter by trait. It opens the token page in capture mode for cards near the viewport, then copies its canvas after the bootloader signals capture. The queue keeps one capture frame active at a time.
 

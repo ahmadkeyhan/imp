@@ -8,10 +8,10 @@ const TURN = Math.PI * 2;
 const INK_DRIFT_RATE = 9.5;
 
 const HARMONIES = [
-  { name: 'Monochrome', weight: 40, rarityPoints: 0, hues: [0] },
-  { name: 'Analogous', weight: 30, rarityPoints: 0, hues: [0, -0.09, 0.12] },
-  { name: 'Complementary', weight: 20, rarityPoints: 2, hues: [0, 0.5] },
-  { name: 'Triadic', weight: 10, rarityPoints: 3, hues: [0, 1 / 3, 2 / 3] },
+  { name: 'Monochrome', weight: 42, rarityPoints: 0, hues: [0] },
+  { name: 'Analogous', weight: 32, rarityPoints: 0, hues: [0, -0.09, 0.12] },
+  { name: 'Complementary', weight: 18, rarityPoints: 1, hues: [0, 0.5] },
+  { name: 'Triadic', weight: 8, rarityPoints: 3, hues: [0, 1 / 3, 2 / 3] },
 ] as const;
 const HARMONY_WEIGHT = HARMONIES.reduce((sum, harmony) => sum + harmony.weight, 0);
 
@@ -64,7 +64,8 @@ export function faceInkPlacements(ink: Ink, count: number): Vector3[] {
 }
 
 function makePoints(rnd: () => number): Point[] {
-  const count = 4 + Math.floor(rnd() * (MAX_POINTS - 3));
+  const roll = rnd();
+  const count = roll < 0.15 ? 4 : roll < 0.45 ? 5 : roll < 0.77 ? 6 : roll < 0.95 ? 7 : MAX_POINTS;
   const rotation = rnd() * TURN;
   return Array.from({ length: count }, (_, index) => {
     const angle = rotation + (index + between(rnd, -0.3, 0.3)) * TURN / (count - 1);
@@ -136,7 +137,7 @@ export function createInk(pointSeed: number, strokeSeed: number, voronoiSeed: nu
       frequency: between(field, 2.1, 3.7),
       band: between(field, 0.17, 0.31),
       offset: between(field, 8, 96),
-      pools: field() < 0.32,
+      pools: field() < 0.25,
     },
     stroke: {
       ...stroke,

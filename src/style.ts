@@ -12,7 +12,7 @@ export type Style = {
 export function pickStyle(rnd: () => number): Style {
   // Keep corners, camera side and ink parameters on their original seed draws.
   rnd();
-  const corners = rnd() < 0.75 ? 'Sharp' : 'Round';
+  const corners = rnd() < 0.78 ? 'Sharp' : 'Round';
   const pointSeed = rnd();
   const strokeSeed = rnd();
   const viewFromBelow = rnd() < 0.5;

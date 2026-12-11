@@ -45,9 +45,9 @@ const TWIN_AXES: ReadonlyArray<readonly [number, number]> = [
 ];
 
 const FOOTPRINTS: Footprint[] = [
-  { name: 'Hive', weight: 35, pick: () => (q, r) => radius(q, r) <= RINGS },
-  { name: 'Ring', weight: 30, pick: () => (q, r) => radius(q, r) >= RINGS - 1 && radius(q, r) <= RINGS },
-  { name: 'Triangle', weight: 15,
+  { name: 'Hive', weight: 40, pick: () => (q, r) => radius(q, r) <= RINGS },
+  { name: 'Ring', weight: 28, pick: () => (q, r) => radius(q, r) >= RINGS - 1 && radius(q, r) <= RINGS },
+  { name: 'Triangle', weight: 12,
     pick: (rnd) => {
       const flip = rnd() < 0.5 ? 1 : -1;
       return (q, r) => Math.max(flip * q, flip * r, flip * -(q + r)) <= 1;
@@ -66,16 +66,16 @@ const FOOTPRINTS: Footprint[] = [
 // How hard the search leans toward empty cells. Sparse frames tend to come out
 // as one loop, a figure-8, or a chain. Dense frames tend to be lattices.
 const DENSITIES = [
-  { name: 'Sparse', weight: 46, bias: 0.34 },
-  { name: 'Loop', weight: 12, bias: 0 },
-  { name: 'Medium', weight: 16, bias: 0 },
-  { name: 'Dense', weight: 26, bias: -0.2 },
+  { name: 'Sparse', weight: 42, bias: 0.34 },
+  { name: 'Loop', weight: 14, bias: 0 },
+  { name: 'Medium', weight: 22, bias: 0 },
+  { name: 'Dense', weight: 22, bias: -0.2 },
 ];
 
 // Shares of eligible footprints deliberately built with each symmetry.
-const MIRROR_SHARE = 0.12;
-const THREEFOLD_SHARE = 0.07;
-const SIXFOLD_SHARE = 0.03;
+const MIRROR_SHARE = 0.15;
+const THREEFOLD_SHARE = 0.06;
+const SIXFOLD_SHARE = 0.02;
 
 function pickWeighted<T extends { weight: number }>(items: T[], rnd: () => number): T {
   const total = items.reduce((sum, item) => sum + item.weight, 0);
