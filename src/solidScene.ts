@@ -313,6 +313,9 @@ const SOLID_FRAG = `
   // Continuation of the beam on either side of each axis.
   uniform float uHasNeg[3];
   uniform float uHasPos[3];
+  uniform vec3 uWeaveBackMin[3];
+  uniform vec3 uWeaveBackMax[3];
+  uniform bool uHasWeaveBehind;
   uniform vec3 uCenter;
   uniform float uSnap;
   uniform float uHalf;
@@ -360,11 +363,28 @@ const SOLID_FRAG = `
     }
   #endif
 
+  bool coversWeave(vec3 point) {
+    // Test the sibling layer just outside the front edge, along the view ray.
+    vec3 ray = -uView;
+    vec3 inverseRay = mix(vec3(-1.0), vec3(1.0), step(vec3(0.0), ray))
+      / max(abs(ray), vec3(0.00001));
+    for (int axis = 0; axis < 3; axis++) {
+      vec3 a = (uWeaveBackMin[axis] - point) * inverseRay;
+      vec3 b = (uWeaveBackMax[axis] - point) * inverseRay;
+      vec3 near = min(a, b);
+      vec3 far = max(a, b);
+      float enter = max(max(near.x, near.y), near.z);
+      float exit = min(min(far.x, far.y), far.z);
+      if (exit >= max(enter, 0.0)) return true;
+    }
+    return false;
+  }
+
   vec3 faceInkColor(float tone, vec3 n) {
     vec3 weights = n * n;
     vec3 face = inkColor(tone, 1.0) * weights.x
               + inkColor(tone, 2.0) * weights.y
-              + inkColor(tone, 3.0) * weights.z;
+              + inkColor(1.0 - tone, 3.0) * weights.z;
     return mix(inkColor(tone, 0.0), face, uStudioLight);
   }
 
@@ -432,9 +452,14 @@ const SOLID_FRAG = `
     // endpoint. Sheared caps add no stroke, so a hidden cut stays hidden.
     if (vBeamSection.z < 1.5) {
       float silhouette = 1.0 - smoothstep(-0.12, 0.12, dot(-edgeInward, uView));
+      if (uAssembled && uHasWeaveBehind && silhouette > 0.0 && edge < 0.16) {
+        float worldPerEdge = abs(dot(dx, cross(dy, n))) / max(length(slope), 0.000001);
+        vec3 outside = offset - edgeInward * (max(edge, 0.0) * worldPerEdge + 0.03);
+        if (coversWeave(outside)) silhouette = 0.0;
+      }
       // The stroke is a fraction of the beam half-width. Screen derivatives
       // only soften the boundary, so the line scales with the structure.
-      float strokeWidth = mix(0.082, 0.126, silhouette);
+      const float strokeWidth = 0.126;
       float feather = max(length(edgeGradient) * 0.5, 0.0001);
       float stroke = 1.0 - smoothstep(strokeWidth - feather, strokeWidth + feather, edge);
       if (stroke > 0.0) {
@@ -445,7 +470,7 @@ const SOLID_FRAG = `
         float paperContrast = abs(dot(paper - color, luma));
         float inkContrast = abs(dot(denseInk - color, luma));
         float creaseTone = paperContrast >= inkContrast ? 0.18 : 0.86;
-        vec3 strokeColor = mix(faceInkColor(creaseTone, n), inkColor(0.5, 0.0), silhouette);
+        vec3 strokeColor = mix(faceInkColor(creaseTone, n), inkColor(0.0, 0.0), silhouette);
         color = mix(color, strokeColor, stroke * mix(0.76, 1.0, silhouette));
       }
     }
@@ -643,6 +668,14 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
     for (const [layer, mask] of tile.layers.entries()) {
       const open = [...mask].map((digit) => digit === '1');
       const roundedArms = round && elbowArms(open);
+      const behind = tile.layers[layer - 1];
+      const backOffset = VIEW.clone().multiplyScalar(-2 * BEAM * viewSign);
+      const weaveBounds = [0, 1, 2].map(axis => ({
+        min: backOffset.clone().addScalar(-HUB).setComponent(axis,
+          backOffset.getComponent(axis) - (behind?.[axis] === '1' ? REACH : HUB)),
+        max: backOffset.clone().addScalar(HUB).setComponent(axis,
+          backOffset.getComponent(axis) + (behind?.[axis + 3] === '1' ? REACH : HUB)),
+      }));
       const material = new ShaderMaterial({
         uniforms: {
           uOrigin: { value: origin },
@@ -654,6 +687,9 @@ export function buildHive(tiles: Tile[], ink: Ink, viewW = ART_W, viewH = ART_H,
           uHalf: { value: BEAM / 2 },
           uHasNeg: { value: [0, 1, 2].map((side) => (open[side] ? 1 : 0)) },
           uHasPos: { value: [3, 4, 5].map((side) => (open[side] ? 1 : 0)) },
+          uHasWeaveBehind: { value: behind !== undefined },
+          uWeaveBackMin: { value: weaveBounds.map(bounds => bounds.min) },
+          uWeaveBackMax: { value: weaveBounds.map(bounds => bounds.max) },
           uTop: { value: srgb(strokePreview ? '#f5f5f5' : ink.highlight) },
           uStudioLight: studioLight,
           uCenter: { value: new Vector3() },
