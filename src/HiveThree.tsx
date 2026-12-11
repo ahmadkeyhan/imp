@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import { WebGLRenderer, SRGBColorSpace } from 'three';
 import type { Tile } from './hive.ts';
 import type { Ink } from './ink.ts';
+import type { VoidCount } from './style.ts';
 import { buildHive, REST_ANGLE, STROKE_PREVIEW_BACKGROUND } from './solidScene.ts';
 import type { InkMapping } from './solidScene.ts';
 import { frameScale, FULL_REVEAL_HOLD, revealTurn } from './solidView.ts';
@@ -16,7 +17,7 @@ const SETTLE_SPEED = 0.12;
 
 const clamp = (v: number, limit: number) => Math.min(limit, Math.max(-limit, v));
 
-export function HiveThree({ tiles, ink, round = false, viewFromBelow = false, width, height, animate = false, inkMapping = 'seamless', style }: {
+export function HiveThree({ tiles, ink, round = false, voidCount = 0, viewFromBelow = false, width, height, animate = false, inkMapping = 'seamless', style }: {
   tiles: Tile[];
   ink: Ink;
   /** Round the two-arm corners. Joints of three or more stay sharp boxes. */
@@ -27,6 +28,7 @@ export function HiveThree({ tiles, ink, round = false, viewFromBelow = false, wi
   /** Enable live ink, assembly and orbit. */
   animate?: boolean;
   inkMapping?: InkMapping;
+  voidCount?: VoidCount;
   style?: CSSProperties;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -49,7 +51,7 @@ export function HiveThree({ tiles, ink, round = false, viewFromBelow = false, wi
     host.appendChild(renderer.domElement);
 
     const scale = frameScale(width, height);
-    const hive = buildHive(tiles, ink, width / scale, height / scale, round, viewFromBelow, inkMapping);
+    const hive = buildHive(tiles, ink, width / scale, height / scale, round, viewFromBelow, inkMapping, voidCount);
     bornRef.current ??= performance.now();
     const born = bornRef.current;
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -260,7 +262,7 @@ export function HiveThree({ tiles, ink, round = false, viewFromBelow = false, wi
       renderer.dispose();
       renderer.forceContextLoss();
     };
-  }, [tiles, ink, round, viewFromBelow, width, height, animate, inkMapping]);
+  }, [tiles, ink, round, viewFromBelow, width, height, animate, inkMapping, voidCount]);
 
   return <div ref={hostRef} style={{ width, height, ...style }} />;
 }

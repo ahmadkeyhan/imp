@@ -51,7 +51,7 @@ export default function App() {
 
   return (
     <>
-      <HiveThree tiles={hive.tiles} ink={art.ink} round={art.corners === 'Round'} viewFromBelow={art.viewFromBelow} width={box.width} height={box.height} animate={!capture} inkMapping={inkMapping} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} />
+      <HiveThree tiles={hive.tiles} ink={art.ink} voidCount={art.void} round={art.corners === 'Round'} viewFromBelow={art.viewFromBelow} width={box.width} height={box.height} animate={!capture} inkMapping={inkMapping} style={{ position: 'absolute', left: 0, top: 0, right: 0, bottom: 0 }} />
       {/* <HiveMark tiles={hive.tiles} art={art} width={width} height={height} style={frame} /> */}
     </>
   );

@@ -33,6 +33,7 @@ const METRICS: Array<keyof SheetMetrics> = [
   'Hatching',
   'Stroke breakup',
   'Corners',
+  'Void',
   'Weaves',
   'Paradoxes',
   'Loops',

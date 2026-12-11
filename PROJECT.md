@@ -46,6 +46,8 @@ Orthographic camera in `src/solidView.ts`. View `(1, -1, 1)`. Screen right `(1, 
 
 Artboard is 640 by `800 * sin(60°)`. The hive sits inside the window with 6% padding (`frameScale`). The scene uses a solid dark background tinted by the ink seed.
 
+The Void roll selects zero, one, or up to two connections at 74%, 20%, and 6%. Each selected connection becomes six spaced plates. They sit square in still captures and turn in a staggered sequence after the live build. A positive Void roll adds one rarity point.
+
 `top` is less than `bottom` on the camera, so camera-up points down the artboard. That flip reverses winding. The beam material uses `side: BackSide` so a normal outward mesh still shows. Do not "fix" the winding without flipping the camera back.
 
 Each occupied cell is a group at the cell center. The beam cross-section is square (`BEAM`). Each finished rod has a capped angled cut at the midpoint between adjacent cells. The cut plane contains the resting camera direction so opposing edges align on screen. During the reveal, growing straight arms are clipped at their own hex edge.
