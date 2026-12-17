@@ -4,17 +4,15 @@ import type { Features } from '../features.ts';
 import { ART_H, ART_W, generateHive, measureHive } from '../hive.ts';
 import type { Hive } from '../hive.ts';
 import { randomHash, seeded } from '../seed.ts';
-import { paintHiveStill } from '../solidScene.ts';
+import { STROKE_PREVIEW_BACKGROUND } from '../solidScene.ts';
 import { pickStyle } from '../style.ts';
-import type { Style } from '../style.ts';
-import { waterfallRoute } from '../waterfallRoute.ts';
+import { captureThumbnail } from './capture.ts';
 
-type SheetMetrics = Features & { Topology: string; Cells: number; Loops: number; Paradoxes: number; 'Waterfall potential': 'Yes' | 'No' };
+type SheetMetrics = Features & { Topology: string; Cells: number; Loops: number; Paradoxes: number };
 
 type Entry = {
   hash: string;
   hive: Hive;
-  art: Style;
   metrics: SheetMetrics;
   ms: number;
   /** Set when another seed in this batch drew the same beams. */
@@ -29,13 +27,16 @@ const METRICS: Array<keyof SheetMetrics> = [
   'Footprint',
   'Symmetry',
   'Density',
-  'Palette',
+  'Ink',
+  'Sites',
+  'Pattern',
+  'Hatching',
+  'Stroke breakup',
   'Corners',
   'Void',
   'Weaves',
-  'Character',
+  'Pieces',
   'Paradoxes',
-  'Waterfall potential',
   'Loops',
   'Cells',
 ];
@@ -62,9 +63,8 @@ function makeBatch(count: number): Entry[] {
       Cells: measure.cells,
       Loops: measure.loops,
       Paradoxes: measure.paradoxes,
-      'Waterfall potential': waterfallRoute(hive.tiles, measure.broken) ? 'Yes' as const : 'No' as const,
     };
-    return { hash, hive, art, metrics, ms, match: null };
+    return { hash, hive, metrics, ms, match: null };
   });
   const groups = new Map<string, Entry[]>();
   for (const entry of entries) {
@@ -98,24 +98,40 @@ function tally(entries: Entry[], key: (entry: Entry) => string | number): Array<
 
 function Thumb({ entry }: { entry: Entry }) {
   const ref = useRef<HTMLCanvasElement>(null);
+  const [failed, setFailed] = useState(false);
   const width = THUMB;
   const height = Math.round((THUMB * ART_H) / ART_W);
   useEffect(() => {
     const canvas = ref.current;
     if (!canvas) return;
-    const token = { ok: true };
-    paintHiveStill(entry.hive.tiles, entry.art.palette, canvas, width, height, token, entry.art.corners === 'Round', entry.art.void, entry.art.viewFromBelow);
+    const controller = new AbortController();
+    const capture = () => captureThumbnail({
+      hash: entry.hash,
+      canvas,
+      signal: controller.signal,
+      onError: () => setFailed(true),
+    });
+    const observer = new IntersectionObserver(([card]) => {
+      if (!card.isIntersecting) return;
+      observer.disconnect();
+      capture();
+    }, { rootMargin: '220px' });
+    observer.observe(canvas);
     return () => {
-      token.ok = false;
+      observer.disconnect();
+      controller.abort();
     };
-  }, [entry, width, height]);
+  }, [entry.hash]);
+  if (failed) return <span className="thumb-error" style={{ width, height }}>Capture unavailable</span>;
   return (
     <canvas
       ref={ref}
+      width={width}
+      height={height}
       style={{
         width,
         height,
-        background: entry.art.palette.background,
+        background: STROKE_PREVIEW_BACKGROUND,
         borderRadius: 4,
       }}
     />
@@ -233,14 +249,12 @@ export default function Sheet() {
               <strong>{entry.metrics.Topology}</strong>
               <span>{entry.metrics.Rarity}</span>
               {entry.metrics.Symmetry !== 'None' && <strong>{entry.metrics.Symmetry}</strong>}
-              {entry.metrics['Waterfall potential'] === 'Yes' && <strong>Potential waterfall</strong>}
               {entry.match !== null && <em>match {entry.match}</em>}
               <span>
                 {entry.metrics.Footprint} · {entry.metrics.Density} · {entry.metrics.Paradoxes} of{' '}
                 {entry.metrics.Loops} loops break
               </span>
-              <span>{entry.metrics.Palette}</span>
-              {entry.metrics.Character !== 'None' && <span>{entry.metrics.Character}</span>}
+              <span>{entry.metrics.Ink}</span>
               <code>{entry.hash.slice(0, 8)}</code>
             </span>
           </a>

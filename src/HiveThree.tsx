@@ -1,10 +1,12 @@
 import { useLayoutEffect, useRef } from 'react';
 import type { CSSProperties } from 'react';
-import { Vector2, WebGLRenderer, SRGBColorSpace } from 'three';
-import { ART_H, ART_W, type Tile } from './hive.ts';
-import type { Palette, VoidCount } from './style.ts';
-import { buildHive, REST_ANGLE } from './solidScene.ts';
-import { ease, frameScale, FULL_REVEAL_HOLD, revealTurn } from './solidView.ts';
+import { WebGLRenderer, SRGBColorSpace } from 'three';
+import type { Tile } from './hive.ts';
+import type { Ink } from './ink.ts';
+import type { VoidCount } from './style.ts';
+import { buildHive, REST_ANGLE, STROKE_PREVIEW_BACKGROUND } from './solidScene.ts';
+import type { InkMapping } from './solidScene.ts';
+import { frameScale, FULL_REVEAL_HOLD, revealTurn } from './solidView.ts';
 import type { createTokenGif } from './tokenGif.ts';
 
 const MAX_YAW = 1.25;
@@ -15,17 +17,18 @@ const SETTLE_SPEED = 0.12;
 
 const clamp = (v: number, limit: number) => Math.min(limit, Math.max(-limit, v));
 
-export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFromBelow = false, width, height, animate = false, style }: {
+export function HiveThree({ tiles, ink, round = false, voidCount = 0, viewFromBelow = false, width, height, animate = false, inkMapping = 'seamless', style }: {
   tiles: Tile[];
-  palette: Palette;
+  ink: Ink;
   /** Round the two-arm corners. Joints of three or more stay sharp boxes. */
   round?: boolean;
-  voidCount?: VoidCount;
   viewFromBelow?: boolean;
   width: number;
   height: number;
-  /** The live piece: rise, light, comb and orbit. Off for capture. */
+  /** Enable live ink, assembly and orbit. */
   animate?: boolean;
+  inkMapping?: InkMapping;
+  voidCount?: VoidCount;
   style?: CSSProperties;
 }) {
   const hostRef = useRef<HTMLDivElement>(null);
@@ -40,7 +43,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
     const host = hostRef.current;
     if (!host) return;
 
-    const renderer = new WebGLRenderer({ antialias: true, alpha: true });
+    const renderer = new WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: !animate });
     renderer.setPixelRatio(Math.min((window.devicePixelRatio || 1) * 1.5, 3));
     renderer.setSize(width, height);
     renderer.setClearColor(0x000000, 0);
@@ -48,11 +51,10 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
     host.appendChild(renderer.domElement);
 
     const scale = frameScale(width, height);
-    const hive = buildHive(tiles, palette, width / scale, height / scale, round, voidCount, viewFromBelow);
+    const hive = buildHive(tiles, ink, width / scale, height / scale, round, viewFromBelow, inkMapping, voidCount);
     bornRef.current ??= performance.now();
     const born = bornRef.current;
     const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const cursor = new Vector2(1e5, 1e5);
 
     // Orbit state. Held: follows the hand. Released: a spring brings it home.
     let yaw = 0;
@@ -122,7 +124,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
         hive.assemble(hive.buildTime);
         buildRef.current.done = true;
       }
-      const amount = hive.orbit(yaw, pitch, dt);
+      hive.orbit(yaw, pitch, dt);
       if (building && !buildRef.current.done) {
         hive.assemble(buildAt);
         if (buildAt >= hive.buildTime) {
@@ -132,11 +134,9 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
       }
       if (animate) {
         hive.tick({
-          time: calm && !recording ? 0 : time,
-          field: recording ? 0 : ease((time - 0.5) / 2.2) * (1 - amount * 0.65),
+          time: recording ? (now - recording.start) / 1000 : calm ? 0 : time,
           night: (nightRef.current += ((duskRef.current ? 1 : 0) - nightRef.current) * Math.min(1, dt * 4)),
           snap: Math.exp(-(time - snapAt) * 4.5),
-          cursor,
         });
       }
       for (let i = 0; i < hive.groups.length; i++) hive.groups[i].group.position.copy(hive.bases[i]);
@@ -144,22 +144,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
       renderer.render(hive.scene, hive.camera);
     };
 
-    const aim = (event: PointerEvent) => {
-      const rect = host.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return;
-      hive.setPointer(
-        clamp(((event.clientX - rect.left) / rect.width - 0.5) * 2, 1),
-        clamp(((event.clientY - rect.top) / rect.height - 0.5) * 2, 1),
-      );
-      // Pointer in artboard pixels, measured from the middle of the board.
-      cursor.set(
-        (event.clientX - rect.left - rect.width / 2) / scale,
-        (event.clientY - rect.top - rect.height / 2) / scale,
-      );
-      if (cursor.length() > ART_W + ART_H) cursor.setLength(ART_W + ART_H);
-    };
     const onMove = (event: PointerEvent) => {
-      aim(event);
       if (!drag) return;
       const k = 3.2 / Math.min(width, height);
       yaw = clamp(yaw - (event.clientX - drag.x) * k, MAX_YAW);
@@ -168,7 +153,6 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
     };
     const onDown = (event: PointerEvent) => {
       if (event.button !== 0 || recording) return;
-      aim(event);
       drag = { x: event.clientX, y: event.clientY };
       showAt = -1;
       teased = true;
@@ -179,10 +163,6 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
     const onUp = () => {
       drag = null;
       host.style.cursor = 'grab';
-    };
-    const onLeave = () => {
-      cursor.set(1e5, 1e5);
-      hive.resetPointer();
     };
     const reveal = () => {
       if (drag || showAt >= 0 || recording) return;
@@ -199,7 +179,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
         void import('./tokenGif.ts')
           .then(({ createTokenGif, GIF_FRAME_COUNT, GIF_FRAME_MS }) => {
             if (disposed || drag) return;
-            const gif = createTokenGif(renderer.domElement, palette.background);
+            const gif = createTokenGif(renderer.domElement, inkMapping === 'strokes' ? STROKE_PREVIEW_BACKGROUND : ink.background);
             const start = performance.now();
             recording = { gif, start, frame: 0, frameCount: GIF_FRAME_COUNT, frameMs: GIF_FRAME_MS };
             buildRef.current = { from: start - born, done: false };
@@ -224,7 +204,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
       } else if (key === 'd') {
         duskRef.current = !duskRef.current;
       } else if (key === 'b' && !event.repeat) {
-        hive.togglePastelFinish();
+        hive.toggleStudioLight();
       } else if (key === 'f') {
         if (document.fullscreenElement) void document.exitFullscreen();
         else void document.documentElement.requestFullscreen?.().catch(() => {});
@@ -239,7 +219,6 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
       host.addEventListener('pointerdown', onDown);
       host.addEventListener('pointerup', onUp);
       host.addEventListener('pointercancel', onUp);
-      host.addEventListener('pointerleave', onLeave);
       host.addEventListener('dblclick', reveal);
       window.addEventListener('keydown', onKey);
       const loop = (now: number) => {
@@ -276,7 +255,6 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
       host.removeEventListener('pointerdown', onDown);
       host.removeEventListener('pointerup', onUp);
       host.removeEventListener('pointercancel', onUp);
-      host.removeEventListener('pointerleave', onLeave);
       host.removeEventListener('dblclick', reveal);
       window.removeEventListener('keydown', onKey);
       host.removeChild(renderer.domElement);
@@ -284,7 +262,7 @@ export function HiveThree({ tiles, palette, round = false, voidCount = 0, viewFr
       renderer.dispose();
       renderer.forceContextLoss();
     };
-  }, [tiles, palette, round, voidCount, viewFromBelow, width, height, animate]);
+  }, [tiles, ink, round, viewFromBelow, width, height, animate, inkMapping, voidCount]);
 
   return <div ref={hostRef} style={{ width, height, ...style }} />;
 }
